@@ -253,28 +253,31 @@ limit_scrapers = false
 #secret_key = "<nostr nsec>"
 
 [observation]
-# Relay observation for B2 cross-test campaigns (see src/observe.rs). When
-# enabled, every event accepted by the relay (and so broadcast to its
-# subscribers) that matches the filters below is appended, as one JSON object
-# per line, to `log_path`, with the Unix time the relay saw it. Observation is
-# read-only: it never alters, delays or drops events. Off by default; intended
-# for a dedicated test relay, not a public one.
+# Relay observation for B2 qualification campaigns (see docs/observation.md).
+# When enabled, the relay appends to `log_path`, one JSON object per line,
+# everything it learns from clients: connections (IP, origin, user agent),
+# subscriptions and their filters, submitted events (with the connection's IP,
+# user agent and NIP-42 key) and accepted (broadcast) events, each with the
+# relay time in milliseconds. Read-only: it never alters, delays or drops
+# traffic. Off by default; intended for a dedicated test relay, not a public
+# one.
 
 # Turn observation on.
 #enabled = false
 
-# JSON Lines file events are appended to. Required when enabled.
+# JSON Lines file records are appended to. Required when enabled.
 #log_path = "observation.jsonl"
 
 # Log event content as well as metadata. On by default; set false to keep only
 # metadata (id, author, kind, created_at, geohash, tags, content length).
 #log_content = true
 
-# Optional filters. An absent or empty list matches anything for that
-# dimension; all set dimensions must match.
+# Optional event filters, for `submit` and `broadcast` records (connections and
+# subscriptions are always recorded). An absent or empty list matches anything
+# for that dimension; all set dimensions must match.
 
-# Only these event kinds (e.g. 20000 = ephemeral, used by geohash chat).
-#kinds = [20000]
+# Only these event kinds (20420 = B2 packets, 20000 = geohash chat).
+#kinds = [20420, 20000]
 
 # Only authors whose hex pubkey starts with one of these prefixes.
 #authors = ["deadbeef"]

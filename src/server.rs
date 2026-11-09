@@ -887,17 +887,14 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         ));
         info!("db writer created");
 
-        // start the observation task if enabled: it taps the broadcast of
-        // accepted events and logs the matching ones, for B2 cross-test
-        // campaigns. Read-only; it never affects relay behaviour.
-        if settings.observation.enabled {
-            tokio::task::spawn(crate::observe::run_observer(
-                settings.observation.clone(),
-                bcast_tx.subscribe(),
-                invoke_shutdown.subscribe(),
-            ));
-            info!("observation task created");
-        }
+        // start the observation task if enabled: it records what the relay
+        // learns from clients (connections, subscriptions, submitted and
+        // broadcast events), for B2 qualification. Read-only.
+        crate::observe::start(
+            &settings.observation,
+            bcast_tx.subscribe(),
+            invoke_shutdown.subscribe(),
+        );
 
         // create a nip-05 verifier thread; if enabled.
         if settings.verified_users.mode != VerifiedUsersMode::Disabled {
@@ -1168,6 +1165,14 @@ async fn nostr_server(
         "cid: {}, origin: {:?}, user-agent: {:?}",
         cid, origin, user_agent
     );
+    if crate::observe::active() {
+        crate::observe::emit(crate::observe::Observed::Connect {
+            cid: cid.clone(),
+            ip: conn.ip().to_owned(),
+            origin: client_info.origin.clone(),
+            user_agent: client_info.user_agent.clone(),
+        });
+    }
 
     // Measure connections
     metrics.connections.inc();
@@ -1349,6 +1354,15 @@ async fn nostr_server(
                                 } else if e.is_valid_timestamp(settings.options.reject_future_seconds) {
                                     // Write this to the database.
                                     let auth_pubkey = conn.auth_pubkey().and_then(|pubkey| hex::decode(pubkey).ok());
+                                    if crate::observe::active() {
+                                        crate::observe::emit(crate::observe::Observed::Submit {
+                                            cid: cid.clone(),
+                                            ip: conn.ip().to_owned(),
+                                            user_agent: client_info.user_agent.clone(),
+                                            auth_pubkey: conn.auth_pubkey().cloned(),
+                                            event: e.clone(),
+                                        });
+                                    }
                                     let submit_event = SubmittedEvent {
                                         event: e.clone(),
                                         notice_tx: notice_tx.clone(),
@@ -1430,6 +1444,14 @@ async fn nostr_server(
                     },
                     Ok(NostrMessage::SubMsg(s)) => {
                         debug!("subscription requested (cid: {}, sub: {:?})", cid, s.id);
+                        if crate::observe::active() {
+                            crate::observe::emit(crate::observe::Observed::Req {
+                                cid: cid.clone(),
+                                ip: conn.ip().to_owned(),
+                                sub_id: s.id.clone(),
+                                filters: serde_json::to_value(&s.filters).unwrap_or_default(),
+                            });
+                        }
                         // subscription handling consists of:
                         // * check for rate limits
                         // * registering the subscription so future events can be matched
@@ -1529,6 +1551,14 @@ async fn nostr_server(
     // connection cleanup - ensure any still running queries are terminated.
     for (_, stop_tx) in running_queries {
         stop_tx.send(()).ok();
+    }
+    if crate::observe::active() {
+        crate::observe::emit(crate::observe::Observed::Disconnect {
+            cid: cid.clone(),
+            ip: conn.ip().to_owned(),
+            sent: client_published_event_count,
+            received: client_received_event_count,
+        });
     }
     info!(
         "stopping client connection (cid: {}, ip: {:?}, sent: {} events, recv: {} events, connected: {:?})",

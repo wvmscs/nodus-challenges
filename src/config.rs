@@ -177,10 +177,11 @@ pub struct Logging {
     pub file_prefix: Option<String>,
 }
 
-/// Relay observation for B2 cross-test campaigns: append every event that
-/// transits the relay (is broadcast to subscribers) to a JSON Lines file, with
-/// its relay-receive time. Read-only; disabled by default; meant for a
-/// dedicated test relay, not a public one. See `src/observe.rs`.
+/// Relay observation for B2 qualification campaigns: record, as JSON Lines,
+/// everything the relay learns from clients (connections, subscriptions,
+/// submitted and broadcast events, with IP, user agent and NIP-42 key).
+/// Read-only; disabled by default; meant for a dedicated test relay, not a
+/// public one. See `src/observe.rs` and `docs/observation.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Observation {
@@ -191,7 +192,9 @@ pub struct Observation {
     pub log_path: Option<String>,
     /// Log the event content as well as its metadata. On by default.
     pub log_content: bool,
-    /// If set and non-empty, only observe events of these kinds.
+    /// If set and non-empty, only observe events of these kinds. Filters
+    /// apply to `submit` and `broadcast` records; connections and
+    /// subscriptions are always recorded.
     pub kinds: Option<Vec<u64>>,
     /// If set and non-empty, only observe events whose author (hex pubkey)
     /// starts with one of these prefixes.
