@@ -177,6 +177,30 @@ pub struct Logging {
     pub file_prefix: Option<String>,
 }
 
+/// Relay observation for B2 cross-test campaigns: append every event that
+/// transits the relay (is broadcast to subscribers) to a JSON Lines file, with
+/// its relay-receive time. Read-only; disabled by default; meant for a
+/// dedicated test relay, not a public one. See `src/observe.rs`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+pub struct Observation {
+    /// Turn observation on. Off by default.
+    pub enabled: bool,
+    /// Path to the JSON Lines file events are appended to. Required when
+    /// `enabled` is true.
+    pub log_path: Option<String>,
+    /// Log the event content as well as its metadata. On by default.
+    pub log_content: bool,
+    /// If set and non-empty, only observe events of these kinds.
+    pub kinds: Option<Vec<u64>>,
+    /// If set and non-empty, only observe events whose author (hex pubkey)
+    /// starts with one of these prefixes.
+    pub authors: Option<Vec<String>>,
+    /// If set and non-empty, only observe events carrying a `g` (geohash) tag
+    /// that starts with one of these prefixes (e.g. the campaign's cell).
+    pub geohashes: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Settings {
@@ -192,6 +216,7 @@ pub struct Settings {
     pub retention: Retention,
     pub options: Options,
     pub logging: Logging,
+    pub observation: Observation,
 }
 
 impl Settings {
@@ -362,6 +387,14 @@ impl Default for Settings {
             logging: Logging {
                 folder_path: None,
                 file_prefix: None,
+            },
+            observation: Observation {
+                enabled: false,
+                log_path: None,
+                log_content: true,
+                kinds: None,
+                authors: None,
+                geohashes: None,
             },
         }
     }

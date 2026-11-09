@@ -887,6 +887,18 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         ));
         info!("db writer created");
 
+        // start the observation task if enabled: it taps the broadcast of
+        // accepted events and logs the matching ones, for B2 cross-test
+        // campaigns. Read-only; it never affects relay behaviour.
+        if settings.observation.enabled {
+            tokio::task::spawn(crate::observe::run_observer(
+                settings.observation.clone(),
+                bcast_tx.subscribe(),
+                invoke_shutdown.subscribe(),
+            ));
+            info!("observation task created");
+        }
+
         // create a nip-05 verifier thread; if enabled.
         if settings.verified_users.mode != VerifiedUsersMode::Disabled {
             let verifier_opt = nip05::Verifier::new(

@@ -251,3 +251,34 @@ limit_scrapers = false
 
 # optional if `direct_message=false`
 #secret_key = "<nostr nsec>"
+
+[observation]
+# Relay observation for B2 cross-test campaigns (see src/observe.rs). When
+# enabled, every event accepted by the relay (and so broadcast to its
+# subscribers) that matches the filters below is appended, as one JSON object
+# per line, to `log_path`, with the Unix time the relay saw it. Observation is
+# read-only: it never alters, delays or drops events. Off by default; intended
+# for a dedicated test relay, not a public one.
+
+# Turn observation on.
+#enabled = false
+
+# JSON Lines file events are appended to. Required when enabled.
+#log_path = "observation.jsonl"
+
+# Log event content as well as metadata. On by default; set false to keep only
+# metadata (id, author, kind, created_at, geohash, tags, content length).
+#log_content = true
+
+# Optional filters. An absent or empty list matches anything for that
+# dimension; all set dimensions must match.
+
+# Only these event kinds (e.g. 20000 = ephemeral, used by geohash chat).
+#kinds = [20000]
+
+# Only authors whose hex pubkey starts with one of these prefixes.
+#authors = ["deadbeef"]
+
+# Only events carrying a `g` (geohash) tag starting with one of these prefixes,
+# e.g. the campaign's Atlantic cell.
+#geohashes = ["ejb2b2"]
