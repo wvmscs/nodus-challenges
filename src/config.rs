@@ -76,6 +76,18 @@ pub struct Limits {
     pub event_kind_blacklist: Option<Vec<u64>>,
     pub event_kind_allowlist: Option<Vec<u64>>,
     pub limit_scrapers: bool,
+    pub max_subscriptions: Option<usize>, // Maximum number of subscriptions that may be active on a single websocket connection to this relay
+    pub max_subid_length: Option<usize>, // Maximum length of subscription id as a string
+    pub max_limit: Option<usize>, // Clamps each filter's limit value to this number
+    pub max_event_tags: Option<usize>, // Maximum number of elements in the tags list of any event
+    pub max_content_length: Option<usize>, // Maximum number of characters in the content field of any event
+    pub min_pow_difficulty: Option<usize>, // Minimum PoW difficulty required for new events (NIP-13)
+    pub auth_required: Option<bool>, // If true, requires NIP-42 authentication before a new connection may perform any other action
+    pub payment_required: Option<bool>, // If true, requires payment before a new connection may perform any action
+    pub restricted_writes: Option<bool>, // If true, advertises that conditions must be fulfilled to accept events
+    pub created_at_lower_limit: Option<usize>, // Maximum number of seconds in the past an event's created_at may be
+    pub created_at_upper_limit: Option<usize>, // Maximum number of seconds in the future an event's created_at may be
+    pub default_limit: Option<usize>, // Maximum events returned if a filter does not specify a limit
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,6 +189,23 @@ pub struct Logging {
     pub file_prefix: Option<String>,
 }
 
+/// NIP-29 relay-based groups. See `src/nip29.rs`
+/// and `docs/nip29.md`. The relay secret key comes from the environment
+/// (`NIP29_RELAY_SECRET`), never from this file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+pub struct Nip29 {
+    /// Turn NIP-29 groups on. Off by default.
+    pub enabled: bool,
+    /// If set and non-empty, only these keys (hex) may create groups.
+    pub creators: Option<Vec<String>>,
+    /// Events of a group older than this are refused (late publication).
+    pub max_age_seconds: u64,
+    /// After a group moved from another relay is created here, its old
+    /// events are accepted during this many seconds. 0 refuses moves.
+    pub import_window_seconds: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Settings {
@@ -192,6 +221,7 @@ pub struct Settings {
     pub retention: Retention,
     pub options: Options,
     pub logging: Logging,
+    pub nip29: Nip29,
 }
 
 impl Settings {
@@ -321,6 +351,18 @@ impl Default for Settings {
                 event_kind_blacklist: None,
                 event_kind_allowlist: None,
                 limit_scrapers: false,
+                max_subscriptions: None,
+                max_subid_length: None,
+                max_limit: None,
+                max_event_tags: None,
+                max_content_length: None,
+                min_pow_difficulty: None,
+                auth_required: None,
+                payment_required: None,
+                restricted_writes: None,
+                created_at_lower_limit: None,
+                created_at_upper_limit: None,
+                default_limit: None,
             },
             authorization: Authorization {
                 pubkey_whitelist: None, // Allow any address to publish
@@ -362,6 +404,12 @@ impl Default for Settings {
             logging: Logging {
                 folder_path: None,
                 file_prefix: None,
+            },
+            nip29: Nip29 {
+                enabled: false,
+                creators: None,
+                max_age_seconds: 3600,
+                import_window_seconds: 600,
             },
         }
     }
