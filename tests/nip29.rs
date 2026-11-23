@@ -175,6 +175,20 @@ async fn private_server_lifecycle() -> Result<()> {
     let msgs = eve.query(json!({"kinds": [9], "#h": ["srv1"]})).await?;
     assert!(msgs.is_empty());
 
+    // A connection that did not authenticate is told to (NIP-42), so that its
+    // client signs in and asks again.
+    let (mut anon, _) = connect_async(format!("ws://127.0.0.1:{port}")).await?;
+    let _challenge = next_json(&mut anon).await?;
+    anon.send(Message::Text(
+        json!(["REQ", "a", {"#h": ["srv1"]}]).to_string(),
+    ))
+    .await?;
+    let closed = next_json(&mut anon).await?;
+    assert_eq!(closed[0], "CLOSED", "{closed}");
+    assert!(closed[2]
+        .as_str()
+        .is_some_and(|m| m.starts_with("auth-required:")));
+
     // The relay publishes the members list, signed with its key, to members.
     let relay_pk = XOnlyPublicKey::from_keypair(&KeyPair::from_seckey_str(
         &Secp256k1::new(),

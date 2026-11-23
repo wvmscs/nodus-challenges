@@ -670,6 +670,29 @@ pub fn can_read_json(event_str: &str, reader: Option<&str>) -> bool {
     }
 }
 
+/// True when an unauthenticated connection asks for the events of a private
+/// group (`#h` or `#d`): the relay then closes the subscription with
+/// `auth-required:` (NIP-42), so that the client authenticates and asks
+/// again, instead of getting an empty history.
+pub fn needs_auth(sub: &Subscription, reader: Option<&str>) -> bool {
+    if reader.is_some() {
+        return false;
+    }
+    let Some(s) = state_read() else {
+        return false;
+    };
+    sub.filters.iter().any(|f| {
+        f.tags.as_ref().is_some_and(|tags| {
+            ['h', 'd'].iter().any(|c| {
+                tags.get(c).is_some_and(|ids| {
+                    ids.iter()
+                        .any(|id| s.groups.get(id).is_some_and(|g| g.private || g.hidden))
+                })
+            })
+        })
+    })
+}
+
 /// Runs a query against the store and returns the events.
 async fn fetch(repo: &Arc<dyn NostrRepo>, filter: serde_json::Value) -> Vec<Event> {
     let sub: Subscription =

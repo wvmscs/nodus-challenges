@@ -1451,6 +1451,14 @@ async fn nostr_server(
                                 }
                                 continue
                             }
+                            if crate::nip29::needs_auth(&s, conn.auth_pubkey().map(String::as_str)) {
+                                let closed = json!(["CLOSED", s.id, "auth-required: this group is for its members (NIP-42)"]);
+                                if ws_stream.send(Message::Text(closed.to_string())).await.is_err() {
+                                    metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                    break;
+                                }
+                                continue
+                            }
                             let (abandon_query_tx, abandon_query_rx) = oneshot::channel::<()>();
                             match conn.subscribe(s.clone()) {
                                 Ok(()) => {
