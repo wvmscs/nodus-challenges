@@ -189,6 +189,33 @@ pub struct Logging {
     pub file_prefix: Option<String>,
 }
 
+/// Relay observation for B2 qualification campaigns: record, as JSON Lines,
+/// everything the relay learns from clients (connections, subscriptions,
+/// submitted and broadcast events, with IP, user agent and NIP-42 key).
+/// Read-only; disabled by default; meant for a dedicated test relay, not a
+/// public one. See `src/observe.rs` and `docs/observation.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+pub struct Observation {
+    /// Turn observation on. Off by default.
+    pub enabled: bool,
+    /// Path to the JSON Lines file events are appended to. Required when
+    /// `enabled` is true.
+    pub log_path: Option<String>,
+    /// Log the event content as well as its metadata. On by default.
+    pub log_content: bool,
+    /// If set and non-empty, only observe events of these kinds. Filters
+    /// apply to `submit` and `broadcast` records; connections and
+    /// subscriptions are always recorded.
+    pub kinds: Option<Vec<u64>>,
+    /// If set and non-empty, only observe events whose author (hex pubkey)
+    /// starts with one of these prefixes.
+    pub authors: Option<Vec<String>>,
+    /// If set and non-empty, only observe events carrying a `g` (geohash) tag
+    /// that starts with one of these prefixes (e.g. the campaign's cell).
+    pub geohashes: Option<Vec<String>>,
+}
+
 /// NIP-29 relay-based groups. See `src/nip29.rs`
 /// and `docs/nip29.md`. The relay secret key comes from the environment
 /// (`NIP29_RELAY_SECRET`), never from this file.
@@ -221,6 +248,7 @@ pub struct Settings {
     pub retention: Retention,
     pub options: Options,
     pub logging: Logging,
+    pub observation: Observation,
     pub nip29: Nip29,
 }
 
@@ -404,6 +432,14 @@ impl Default for Settings {
             logging: Logging {
                 folder_path: None,
                 file_prefix: None,
+            },
+            observation: Observation {
+                enabled: false,
+                log_path: None,
+                log_content: true,
+                kinds: None,
+                authors: None,
+                geohashes: None,
             },
             nip29: Nip29 {
                 enabled: false,

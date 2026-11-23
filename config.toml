@@ -293,6 +293,40 @@ limit_scrapers = false
 # optional if `direct_message=false`
 #secret_key = "<nostr nsec>"
 
+[observation]
+# Relay observation for B2 qualification campaigns (see docs/observation.md).
+# When enabled, the relay appends to `log_path`, one JSON object per line,
+# everything it learns from clients: connections (IP, origin, user agent),
+# subscriptions and their filters, submitted events (with the connection's IP,
+# user agent and NIP-42 key) and accepted (broadcast) events, each with the
+# relay time in milliseconds. Read-only: it never alters, delays or drops
+# traffic. Off by default; intended for a dedicated test relay, not a public
+# one.
+
+# Turn observation on.
+#enabled = false
+
+# JSON Lines file records are appended to. Required when enabled.
+#log_path = "observation.jsonl"
+
+# Log event content as well as metadata. On by default; set false to keep only
+# metadata (id, author, kind, created_at, geohash, tags, content length).
+#log_content = true
+
+# Optional event filters, for `submit` and `broadcast` records (connections and
+# subscriptions are always recorded). An absent or empty list matches anything
+# for that dimension; all set dimensions must match.
+
+# Only these event kinds (20420 = B2 packets, 20000 = geohash chat).
+#kinds = [20420, 20000]
+
+# Only authors whose hex pubkey starts with one of these prefixes.
+#authors = ["deadbeef"]
+
+# Only events carrying a `g` (geohash) tag starting with one of these prefixes,
+# e.g. the campaign's Atlantic cell.
+#geohashes = ["ejb2b2"]
+
 [nip29]
 # NIP-29 relay-based groups (see docs/nip29.md).
 # The relay checks every event that carries an `h` tag, filters what each
