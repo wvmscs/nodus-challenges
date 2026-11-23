@@ -543,6 +543,34 @@ impl NostrRepo for SqliteRepo {
         Ok(())
     }
 
+    /// Hide events by id (NIP-29 moderation).
+    async fn hide_events(&self, ids: &[String]) -> Result<u64> {
+        let hashes: Vec<Vec<u8>> = ids
+            .iter()
+            .filter(|x| is_hex(x) && x.len() == 64)
+            .filter_map(|x| hex::decode(x).ok())
+            .collect();
+        if hashes.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_pool.get()?;
+        let _write_guard = self.write_in_progress.lock().await;
+        let count = task::spawn_blocking(move || -> Result<u64> {
+            let tx = conn.transaction()?;
+            let mut total = 0;
+            for h in &hashes {
+                total += tx.execute(
+                    "UPDATE event SET hidden=TRUE WHERE event_hash=?",
+                    params![h],
+                )? as u64;
+            }
+            tx.commit()?;
+            Ok(total)
+        })
+        .await??;
+        Ok(count)
+    }
+
     /// Perform normal maintenance
     async fn optimize_db(&self) -> Result<()> {
         let conn = self.write_pool.get()?;

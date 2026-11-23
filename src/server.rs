@@ -793,6 +793,11 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         settings.network.port
     );
     let socket_addr = addr.parse().expect("listening address not valid");
+    // NIP-29 groups: the relay key comes from the environment.
+    if let Err(e) = crate::nip29::init(&settings.nip29, settings.authorization.nip42_auth) {
+        error!("{}", e);
+        return Err(Error::CustomError(e));
+    }
     // address whitelisting settings
     if let Some(addr_whitelist) = &settings.authorization.pubkey_whitelist {
         info!(
@@ -873,6 +878,8 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
 
         // build a repository for events
         let repo = db::build_repo(&settings, metrics.clone()).await;
+        // NIP-29 groups: rebuild their state before accepting events.
+        crate::nip29::replay(&repo).await;
         // start the database writer task.  Give it a channel for
         // writing events, and for publishing events that have been
         // written (to all connected clients).
@@ -1066,6 +1073,10 @@ fn make_notice_message(notice: &Notice) -> Message {
 }
 
 fn allowed_to_send(event_str: &str, conn: &conn::ClientConn, settings: &Settings) -> bool {
+    // NIP-29: private groups are only sent to their members.
+    if !crate::nip29::can_read_json(event_str, conn.auth_pubkey().map(String::as_str)) {
+        return false;
+    }
     // TODO: pass in kind so that we can avoid deserialization for most events
     if settings.authorization.nip42_dms {
         match serde_json::from_str::<Event>(event_str) {
@@ -1469,6 +1480,14 @@ async fn nostr_server(
                                 info!("subscription was scraper, ignoring (cid: {}, sub: {:?})", cid, s.id);
                                 if ws_stream.send(Message::Text(format!("[\"EOSE\",\"{}\"]", s.id))).await.is_err() {
                                     debug!("failed to send message, closing connection (cid: {})", cid);
+                                    metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                    break;
+                                }
+                                continue
+                            }
+                            if crate::nip29::needs_auth(&s, conn.auth_pubkey().map(String::as_str)) {
+                                let closed = json!(["CLOSED", s.id, "auth-required: this group is for its members (NIP-42)"]);
+                                if ws_stream.send(Message::Text(closed.to_string())).await.is_err() {
                                     metrics.disconnects.with_label_values(&["send_error"]).inc();
                                     break;
                                 }

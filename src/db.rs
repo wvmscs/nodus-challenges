@@ -59,9 +59,10 @@ async fn build_sqlite_pool(settings: &Settings, metrics: NostrMetrics) -> Sqlite
 }
 
 async fn build_postgres_pool(settings: &Settings, metrics: NostrMetrics) -> PostgresRepo {
-    let mut options: PgConnectOptions = settings.database.connection.as_str().parse().unwrap();
-    options.log_statements(LevelFilter::Debug);
-    options.log_slow_statements(LevelFilter::Warn, Duration::from_secs(60));
+    let options: PgConnectOptions = settings.database.connection.as_str().parse().unwrap();
+    let options = options
+        .log_statements(LevelFilter::Debug)
+        .log_slow_statements(LevelFilter::Warn, Duration::from_secs(60));
 
     let pool: PostgresPool = PoolOptions::new()
         .max_connections(settings.database.max_conn)
@@ -73,9 +74,10 @@ async fn build_postgres_pool(settings: &Settings, metrics: NostrMetrics) -> Post
 
     let write_pool: PostgresPool = match &settings.database.connection_write {
         Some(cfg_write) => {
-            let mut options_write: PgConnectOptions = cfg_write.as_str().parse().unwrap();
-            options_write.log_statements(LevelFilter::Debug);
-            options_write.log_slow_statements(LevelFilter::Warn, Duration::from_secs(60));
+            let options_write: PgConnectOptions = cfg_write.as_str().parse().unwrap();
+            let options_write = options_write
+                .log_statements(LevelFilter::Debug)
+                .log_slow_statements(LevelFilter::Warn, Duration::from_secs(60));
 
             PoolOptions::new()
                 .max_connections(settings.database.max_conn)
@@ -381,6 +383,19 @@ pub async fn db_writer(
             }
         }
 
+        // NIP-29 groups: refuse events that the group rules do not allow.
+        if let Err(msg) = crate::nip29::check(&event) {
+            debug!(
+                "rejecting event: {}, nip29: {}",
+                &event.get_event_id_prefix(),
+                msg
+            );
+            notice_tx
+                .try_send(crate::nip29::refusal(event.id, &msg))
+                .ok();
+            continue;
+        }
+
         // send any metadata events to the NIP-05 verifier
         if nip05_active && event.is_kind_metadata() {
             // we are sending this prior to even deciding if we
@@ -422,6 +437,10 @@ pub async fn db_writer(
                         event_write = true;
                         // send this out to all clients
                         bcast_tx.send(event.clone()).ok();
+                        // NIP-29: update the group state and publish it.
+                        if crate::nip29::active() {
+                            crate::nip29::after_write(&event, &repo, &bcast_tx).await;
+                        }
                         notice_tx.try_send(Notice::saved(event.id)).ok();
                     }
                 }

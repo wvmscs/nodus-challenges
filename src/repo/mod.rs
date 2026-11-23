@@ -39,6 +39,10 @@ pub trait NostrRepo: Send + Sync {
         mut abandon_query_rx: tokio::sync::oneshot::Receiver<()>,
     ) -> Result<()>;
 
+    /// Hide events by id (hex), as a deletion does. Used by NIP-29
+    /// moderation (9005 delete-event, 9008 delete-group).
+    async fn hide_events(&self, ids: &[String]) -> Result<u64>;
+
     /// Perform normal maintenance
     async fn optimize_db(&self) -> Result<()>;
 
