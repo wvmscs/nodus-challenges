@@ -1,0 +1,60 @@
+# NIP-29 groups
+
+This relay can host [NIP-29](https://github.com/nostr-protocol/nips/blob/master/29.md)
+relay-based groups: the relay controls who may write in a group and who may
+read it, and publishes the group state. Clients may encrypt the content
+end-to-end; the relay does not need to read it.
+
+## Turning it on
+
+```toml
+[info]
+relay_url = "wss://relay.example.org/"
+
+[authorization]
+nip42_auth = true   # needed to read private groups
+
+[nip29]
+enabled = true
+```
+
+and, in the relay's environment (never in `config.toml`):
+
+```sh
+NIP29_RELAY_SECRET=<64 hex characters>
+```
+
+The relay refuses to start if NIP-29 is on and this variable is missing or
+wrong. Its public key appears in NIP-11 as `self` and signs the group state.
+
+## What the relay does
+
+| Step | Rule |
+| --- | --- |
+| Write | Every event with an `h` tag must target a known group (except `9007`, which creates it). In a `private` or `restricted` group, only members write. Events older than `max_age_seconds` are refused, except while a moved group is imported. `previous` tags must name recent events of the group. |
+| Moderation | `9007` create (the author becomes `admin`), `9000` put-user, `9001` remove-user, `9002` edit-metadata and flags, `9005` delete-event, `9008` delete-group, `9009` create-invite, `9021` join, `9022` leave. Role `admin`: every action. Role `moderator`: add and remove plain members, delete events, create invite codes. |
+| Join | In a `closed` group, `9021` needs a `code` created by `9009`; a code is used once. The relay then issues a `9000` put-user signed with its key. |
+| Read | Events of a `private` group (and its `39001`/`39002` lists) are sent only to connections authenticated (NIP-42) as members. The `39000` metadata of a `hidden` group is sent only to members. |
+| State | After each change the relay publishes `39000` metadata and flags, `39001` admins and roles, `39002` members, `39003` roles. Only the relay may publish these kinds. |
+| Delete | `9005` hides the named events of the group; `9008` hides every event of the group and its state. |
+| Restart | The state is rebuilt from the stored `9000`–`9022` events, with the same checks. |
+
+Flags are tags of `9007` (at creation) or `9002`: `private`/`public`,
+`closed`/`open`, `hidden`/`visible`, `restricted`/`unrestricted`.A members-only
+group is created `private`, `closed` and `restricted`.
+
+## Moving a group
+
+A group moves from another relay by replaying its events here, starting with
+its original `9007` creation (signed by its creator). An old `9007` opens an
+import window of `import_window_seconds`, during which the group's old events
+are accepted if the rules above allow them.
+
+## Limits
+
+- The relay does not keep the arrival order of events: at restart, moderation
+  events of the same second are replayed creation first, then invites, joins
+  and additions, edits, removals and leaves, and the group deletion last.
+- A connection that is not authenticated reads no private group.
+- Clients that do not want to trust the relay can recompute the members
+  from the `9000`/`9001` events signed by the admins instead of reading `39002`.

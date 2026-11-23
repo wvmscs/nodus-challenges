@@ -95,6 +95,9 @@ pub struct RelayInfo {
     pub payment_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fees: Option<Fees>,
+    /// NIP-29: the key the relay signs group state with.
+    #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
+    pub self_pubkey: Option<String>,
 }
 
 /// Convert an Info configuration into public Relay Info
@@ -104,8 +107,11 @@ impl From<Settings> for RelayInfo {
 
         if c.authorization.nip42_auth {
             supported_nips.push(42);
-            supported_nips.sort();
         }
+        if c.nip29.enabled {
+            supported_nips.push(29);
+        }
+        supported_nips.sort();
 
         let i = c.info;
         let p = c.pay_to_relay;
@@ -188,6 +194,7 @@ impl From<Settings> for RelayInfo {
             // Kept for backwards compat. Consider removing eventually.
             payment_url,
             fees,
+            self_pubkey: crate::nip29::relay_pubkey(),
             icon: i.relay_icon,
         }
     }

@@ -18,7 +18,14 @@ pub struct Relay {
     pub shutdown_tx: MpscSender<()>,
 }
 
+#[allow(dead_code)]
 pub fn start_relay() -> Result<Relay> {
+    start_relay_with(|_, _| {})
+}
+
+/// Starts a relay after `adjust` has changed its default settings.
+#[allow(dead_code)]
+pub fn start_relay_with(adjust: impl FnOnce(&mut config::Settings, u16)) -> Result<Relay> {
     // setup tracing
     let _trace_sub = tracing_subscriber::fmt::try_init();
     info!("Starting a new relay");
@@ -35,6 +42,7 @@ pub fn start_relay() -> Result<Relay> {
     settings.database.in_memory = true;
     settings.database.min_conn = 4;
     settings.database.max_conn = 8;
+    adjust(&mut settings, port);
     let (shutdown_tx, shutdown_rx): (MpscSender<()>, MpscReceiver<()>) = syncmpsc::channel();
     let handle = thread::spawn(move || {
         // server will block the thread it is run on.

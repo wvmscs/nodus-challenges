@@ -383,6 +383,19 @@ pub async fn db_writer(
             }
         }
 
+        // NIP-29 groups: refuse events that the group rules do not allow.
+        if let Err(msg) = crate::nip29::check(&event) {
+            debug!(
+                "rejecting event: {}, nip29: {}",
+                &event.get_event_id_prefix(),
+                msg
+            );
+            notice_tx
+                .try_send(crate::nip29::refusal(event.id, &msg))
+                .ok();
+            continue;
+        }
+
         // send any metadata events to the NIP-05 verifier
         if nip05_active && event.is_kind_metadata() {
             // we are sending this prior to even deciding if we
@@ -424,6 +437,10 @@ pub async fn db_writer(
                         event_write = true;
                         // send this out to all clients
                         bcast_tx.send(event.clone()).ok();
+                        // NIP-29: update the group state and publish it.
+                        if crate::nip29::active() {
+                            crate::nip29::after_write(&event, &repo, &bcast_tx).await;
+                        }
                         notice_tx.try_send(Notice::saved(event.id)).ok();
                     }
                 }

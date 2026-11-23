@@ -189,6 +189,23 @@ pub struct Logging {
     pub file_prefix: Option<String>,
 }
 
+/// NIP-29 relay-based groups. See `src/nip29.rs`
+/// and `docs/nip29.md`. The relay secret key comes from the environment
+/// (`NIP29_RELAY_SECRET`), never from this file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+pub struct Nip29 {
+    /// Turn NIP-29 groups on. Off by default.
+    pub enabled: bool,
+    /// If set and non-empty, only these keys (hex) may create groups.
+    pub creators: Option<Vec<String>>,
+    /// Events of a group older than this are refused (late publication).
+    pub max_age_seconds: u64,
+    /// After a group moved from another relay is created here, its old
+    /// events are accepted during this many seconds. 0 refuses moves.
+    pub import_window_seconds: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Settings {
@@ -204,6 +221,7 @@ pub struct Settings {
     pub retention: Retention,
     pub options: Options,
     pub logging: Logging,
+    pub nip29: Nip29,
 }
 
 impl Settings {
@@ -386,6 +404,12 @@ impl Default for Settings {
             logging: Logging {
                 folder_path: None,
                 file_prefix: None,
+            },
+            nip29: Nip29 {
+                enabled: false,
+                creators: None,
+                max_age_seconds: 3600,
+                import_window_seconds: 600,
             },
         }
     }

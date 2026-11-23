@@ -292,3 +292,25 @@ limit_scrapers = false
 
 # optional if `direct_message=false`
 #secret_key = "<nostr nsec>"
+
+[nip29]
+# NIP-29 relay-based groups (see docs/nip29.md).
+# The relay checks every event that carries an `h` tag, filters what each
+# connection may read, and publishes each group's state (39000 to 39003)
+# signed with its own key. That key is read from the environment variable
+# NIP29_RELAY_SECRET (64 hex characters), never from this file.
+# Private groups are only readable by members: set
+# `authorization.nip42_auth = true` and `info.relay_url`.
+
+# Turn NIP-29 groups on.
+#enabled = false
+
+# Only these keys (hex) may create groups. Absent or empty: anyone may.
+#creators = ["<hex pubkey>"]
+
+# Events of a group older than this many seconds are refused.
+#max_age_seconds = 3600
+
+# A group moved from another relay starts with its old 9007 creation event;
+# its old events are then accepted during this many seconds. 0 refuses moves.
+#import_window_seconds = 600

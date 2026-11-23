@@ -9,6 +9,7 @@ pub mod event;
 pub mod info;
 pub mod nauthz;
 pub mod nip05;
+pub mod nip29;
 pub mod notice;
 pub mod repo;
 pub mod subscription;

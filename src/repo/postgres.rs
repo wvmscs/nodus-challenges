@@ -445,6 +445,23 @@ ON CONFLICT (id) DO NOTHING"#,
         Ok(())
     }
 
+    async fn hide_events(&self, ids: &[String]) -> Result<u64> {
+        let hashes: Vec<Vec<u8>> = ids
+            .iter()
+            .filter(|x| is_hex(x) && x.len() == 64)
+            .filter_map(|x| hex::decode(x).ok())
+            .collect();
+        let mut total = 0;
+        for h in hashes {
+            total += sqlx::query("UPDATE \"event\" SET hidden = 1::bit(1) WHERE id = $1")
+                .bind(h)
+                .execute(&self.conn_write)
+                .await?
+                .rows_affected();
+        }
+        Ok(total)
+    }
+
     async fn optimize_db(&self) -> Result<()> {
         // Not implemented
         Ok(())
