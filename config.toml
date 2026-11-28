@@ -83,6 +83,12 @@ description = "A newly created nostr-rs-relay.\n\nCustomize this with your own i
 # This is reflected in the relay information document.
 # restricts_write = true
 
+# Longest wait, in milliseconds, for one verdict of the event
+# admission server.  Past it, the event is permitted, as when the
+# server is not accessible.  Several events are checked at the same
+# time (see `admission_concurrency` in [limits]).
+#admission_timeout_ms = 2000
+
 [network]
 # Bind to this network address
 address = "0.0.0.0"
@@ -105,14 +111,34 @@ port = 8080
 reject_future_seconds = 1800
 
 [limits]
-# Limit events created per second, averaged over one minute.  Must be
+# Limit stored events per second, averaged over one minute.  Must be
 # an integer.  If not set (or set to 0), there is no limit.  Note:
-# this is for the server as a whole, not per-connection.
+# this is for the server as a whole, not per-connection.  Ephemeral
+# events (kinds 20000 to 29999) are never stored and do not count.
+# An event over the limit is refused at once with
+# ["OK", <id>, false, "rate-limited: ..."] (NIP-01); the relay does
+# not wait.
 #
 # Limiting event creation is highly recommended if your relay is
 # public!
 #
 #messages_per_sec = 5
+
+# Limit ephemeral events per second, averaged over one minute, for
+# the server as a whole.  If not set (or set to 0), there is no
+# limit.  Events over the limit are refused with "rate-limited:".
+#ephemeral_messages_per_sec = 0
+
+# Events of one connection that wait for their OK.  Past this number,
+# a new event of this connection is refused at once with
+# "rate-limited:".  This keeps one fast client from filling the queue
+# of all the others.
+#max_inflight_events_per_conn = 128
+
+# Events checked at the same time before they are stored or
+# broadcast (NIP-05, payment, gRPC admission).  The order of the
+# events is kept.
+#admission_concurrency = 32
 
 # Limit client subscriptions created, averaged over one minute.  Must
 # be an integer.  If not set (or set to 0), defaults to unlimited.
@@ -144,8 +170,9 @@ reject_future_seconds = 1800
 # readers from consuming memory.
 #broadcast_buffer = 16384
 
-# Event persistence buffer size, in number of events.  This provides
-# backpressure to senders if writes are slow.
+# Event persistence buffer size, in number of events.  When it is
+# full, new events are refused at once with "rate-limited:"; the
+# connection of the sender is never blocked.
 #event_persist_buffer = 4096
 
 # Event kind blacklist. Events with these kinds will be discarded.
