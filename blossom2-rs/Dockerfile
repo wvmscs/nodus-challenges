@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# blossom2-rs in a container, for Docker rootless (install.sh).
+FROM rust:1.92-slim-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim
+RUN useradd --system --uid 10001 --home /data blossom \
+    && mkdir -p /data && chown blossom /data
+COPY --from=build /src/target/release/blossom2-rs /usr/local/bin/blossom2-rs
+USER blossom
+ENV BLOSSOM2_LISTEN=0.0.0.0:8000 BLOSSOM2_DATA=/data
+EXPOSE 8000
+VOLUME /data
+ENTRYPOINT ["/usr/local/bin/blossom2-rs"]
