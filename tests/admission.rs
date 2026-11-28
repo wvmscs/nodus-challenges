@@ -180,8 +180,43 @@ async fn slow_admission_server_does_not_block() -> Result<()> {
     }
     // The admission timeout (300 ms) applies to each of the two events, one
     // after the other (concurrency 1); the relay never hangs.
-    assert!(elapsed >= Duration::from_millis(550), "elapsed: {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(550),
+        "elapsed: {elapsed:?}"
+    );
     assert!(elapsed < Duration::from_secs(3), "elapsed: {elapsed:?}");
+    stop(relay);
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_limit_closes_instead_of_waiting() -> Result<()> {
+    // 2 subscriptions per minute: the third and fourth REQ are refused.
+    let relay = common::start_relay_with(|s, _| s.limits.subscriptions_per_min = Some(2))?;
+    common::wait_for_healthy_relay(&relay).await?;
+    let mut ws = connect(relay.port).await?;
+
+    let start = Instant::now();
+    for i in 0..4 {
+        ws.send(Message::Text(
+            json!(["REQ", format!("s{i}"), {"kinds": [1]}]).to_string(),
+        ))
+        .await?;
+    }
+    let (mut eose, mut closed) = (0, 0);
+    while eose + closed < 4 {
+        let v = next_json(&mut ws, Duration::from_secs(5)).await?;
+        if v[0] == "EOSE" {
+            eose += 1;
+        } else if v[0] == "CLOSED" {
+            let msg = v[2].as_str().unwrap_or_default();
+            assert!(msg.starts_with("rate-limited:"), "closed: {v}");
+            closed += 1;
+        }
+    }
+    assert_eq!((eose, closed), (2, 2));
+    // Before, the connection waited about 30 s for each REQ over the limit.
+    assert!(start.elapsed() < Duration::from_secs(3));
     stop(relay);
     Ok(())
 }

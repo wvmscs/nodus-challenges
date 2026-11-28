@@ -42,9 +42,13 @@ use another relay.
 | `rate-limited: relay write limit reached, try again later` | `messages_per_sec` reached |
 | `rate-limited: relay ephemeral event limit reached, try again later` | `ephemeral_messages_per_sec` reached |
 
+A `REQ` over `limits.subscriptions_per_min` gets
+`["CLOSED", <sub id>, "rate-limited: too many subscriptions created, try again later"]`
+at once. Before, the connection waited until the quota came back.
+
 The Prometheus counter `nostr_events_rate_limited_total{reason}` counts them,
-with the reasons `inflight`, `busy`, `closed`, `write_limit` and
-`ephemeral_limit`.
+with the reasons `inflight`, `busy`, `closed`, `write_limit`,
+`ephemeral_limit` and `subscription_limit`.
 
 ## Changes from nostr-rs-relay 0.10.0
 
@@ -54,6 +58,7 @@ with the reasons `inflight`, `busy`, `closed`, `write_limit` and
 | Ephemeral events counted against `messages_per_sec` and waited behind disk writes. | They skip the disk stage and the disk limit. |
 | A full queue stopped the connection of the sender (no reads, no `OK`, no broadcasts to it). | The event is refused at once. |
 | gRPC admission: one event at a time, no time limit; a silent server stopped the relay. | Concurrent, ordered, with a time limit. |
+| Over `subscriptions_per_min`, the connection waited (no `OK`, no events, no pings) until the quota came back. | The `REQ` gets `CLOSED` with `rate-limited:`. |
 | NIP-05 check error: the event was dropped without an `OK`. | `OK false "error: ..."`. |
 | Pay to relay: an error while charging an author ended the writer; the relay stored nothing more. | The error is logged; the writer goes on. |
 

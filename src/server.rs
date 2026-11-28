@@ -21,7 +21,7 @@ use crate::server::EventWrapper::{WrappedAuth, WrappedEvent};
 use crate::subscription::Subscription;
 use futures::SinkExt;
 use futures::StreamExt;
-use governor::{Jitter, Quota, RateLimiter};
+use governor::{Quota, RateLimiter};
 use http::header::HeaderMap;
 use hyper::body::to_bytes;
 use hyper::header::ACCEPT;
@@ -1137,8 +1137,6 @@ async fn nostr_server(
     let mut conn = conn::ClientConn::new(client_info.remote_ip);
     // subscription creation rate limiting
     let mut sub_lim_opt = None;
-    // 100ms jitter when the rate limiter returns
-    let jitter = Jitter::up_to(Duration::from_millis(100));
     let sub_per_min_setting = settings.limits.subscriptions_per_min;
     if let Some(sub_per_min) = sub_per_min_setting {
         if sub_per_min > 0 {
@@ -1510,8 +1508,18 @@ async fn nostr_server(
                             info!("client sent duplicate subscription, ignoring (cid: {}, sub: {:?})", cid, s.id);
                         } else {
                             metrics.cmd_req.inc();
-                            if let Some(ref lim) = sub_lim_opt {
-                                lim.until_ready_with_jitter(jitter).await;
+                            // Over the limit, refuse this REQ at once (NIP-01
+                            // CLOSED). Waiting here stopped the whole
+                            // connection: no OK, no events, no pings.
+                            if sub_lim_opt.as_ref().is_some_and(|lim| lim.check().is_err()) {
+                                metrics.rate_limited.with_label_values(&["subscription_limit"]).inc();
+                                let closed = json!(["CLOSED", s.id, "rate-limited: too many subscriptions created, try again later"]);
+                                if ws_stream.send(Message::Text(closed.to_string())).await.is_err() {
+                                    debug!("failed to send message, closing connection (cid: {})", cid);
+                                    metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                    break;
+                                }
+                                continue
                             }
                             if settings.limits.limit_scrapers && s.is_scraper() {
                                 info!("subscription was scraper, ignoring (cid: {}, sub: {:?})", cid, s.id);
