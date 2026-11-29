@@ -35,6 +35,38 @@ impl Files {
         self.lock().total_bytes()
     }
 
+    /// Blobs kept.
+    pub fn count(&self) -> u64 {
+        self.lock().len() as u64
+    }
+
+    /// Bytes of the blob `sha256`, if the server keeps it.
+    pub fn size(&self, sha256: &str) -> Option<u64> {
+        std::fs::metadata(self.dir.join(format!("{sha256}.blob")))
+            .ok()
+            .map(|m| m.len())
+    }
+
+    /// Deletes the blob `sha256` (asked by its depositor).
+    pub fn remove(&self, sha256: &str) -> bool {
+        self.lock().delete(sha256)
+    }
+
+    /// Puts the blob `sha256` in quarantine: out of the served folder, into
+    /// `<dir>/quarantine/`, kept for an authority. False: the server does not keep it.
+    pub fn quarantine(&self, sha256: &str) -> std::io::Result<bool> {
+        let from = self.dir.join(format!("{sha256}.blob"));
+        if !from.exists() {
+            return Ok(false);
+        }
+        let q = self.dir.join("quarantine");
+        std::fs::create_dir_all(&q)?;
+        std::fs::rename(&from, q.join(format!("{sha256}.blob")))?;
+        // The index of blossom-rs forgets it (the file is already gone).
+        self.lock().delete(sha256);
+        Ok(true)
+    }
+
     /// Deletes the files that came more than `keep` ago; gives their SHA-256.
     pub fn expired(&self, keep: Duration) -> Vec<String> {
         let now = SystemTime::now();
@@ -101,9 +133,9 @@ impl BlobBackend for Files {
     }
 }
 
-/// The records of the uploads, shared; no user is kept: each B2 upload is signed by a
-/// new key, so a quota per key means nothing (the total limit and the proof of work
-/// apply instead).
+/// The records blossom-rs keeps of the uploads, in memory. The durable register of the
+/// deposits is [`crate::register::Register`]; the deletions and the lists use it, never
+/// these records.
 #[derive(Clone, Default)]
 pub struct Records {
     inner: Arc<Mutex<MemoryDatabase>>,

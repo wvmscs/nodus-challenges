@@ -15,4 +15,7 @@ USER blossom
 ENV BLOSSOM2_LISTEN=0.0.0.0:8000 BLOSSOM2_DATA=/data
 EXPOSE 8000
 VOLUME /data
+# The server answers as it must (health, preflight, list, metrics): `blossom2-rs check`.
+HEALTHCHECK --interval=60s --timeout=15s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/blossom2-rs", "check"]
 ENTRYPOINT ["/usr/local/bin/blossom2-rs"]

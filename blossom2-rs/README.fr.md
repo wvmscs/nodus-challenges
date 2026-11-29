@@ -17,7 +17,23 @@ contenu. Version de référence : [`README.md`](README.md).
   32 Mio par fichier, 50 Go au total, preuve de travail NIP-13 de 20 bits jusqu'à 1 Mio
   et 24 au-delà, garde 14 jours, +2 bits par tranche de 5 % à partir de 80 %, refus
   « full » à partir de 95 %.
-- Pas de `/mirror`, `/media` ni `/list`.
+- Autorisation : type 24242 seul, `expiration` obligatoire, balise `x` = empreinte du
+  fichier ; NIP-98 refusé. Un refus donne sa raison dans `X-Reason`.
+- Pas de `/mirror`, `/media` ni `/status`.
+
+## Ce qu'a l'hébergeur
+
+- Registre (`<data>/register.sqlite`) : qui a déposé quel fichier, quand, depuis quelle
+  adresse ; gardé 365 jours, même après le fichier.
+- Liste et suppression par le déposant seul, avec sa clé (`GET /list/<clé>`, `DELETE`).
+- Liste noire de clés, que l'hébergeur ou son agent IA modifie :
+  `docker exec blossom2 blossom2-rs block <clé> --reason "…" --by agent`, `unblock`,
+  `blocked`.
+- Quarantaine d'un fichier (réponse 451, fichier mis à part) : `blossom2-rs quarantine
+  <sha256> --reason "…"`.
+- `blossom2-rs register <sha256 ou clé>` ; métriques OpenMetrics depuis la machine seule
+  (`blossom2-rs metrics`) ; `blossom2-rs check` (HEALTHCHECK) et `./conformite.sh`.
+- Chaque blocage, déblocage et quarantaine est journalisé.
 
 ## Installation (Docker rootless, jamais root)
 
@@ -26,5 +42,7 @@ git clone https://github.com/wvmscs/nodus-challenges && cd nodus-challenges/blos
 BLOSSOM2_PUBLIC_URL=https://blossom.example.org ./install.sh
 ```
 
-Le serveur écoute sur `127.0.0.1:8000` ; le frontal HTTPS de la machine lui envoie le
-nom public. Fichiers dans `~/.blossom2/data`. Relancer `./install.sh` pour mettre à jour.
+`install.sh` prend l'image `ghcr.io/wvmscs/blossom2-rs` (mise par `./publish-image.sh`),
+sinon la construit sur place. Le serveur écoute sur `127.0.0.1:8000` ; le frontal HTTPS de la machine lui envoie le
+nom public. Fichiers dans `~/.blossom2/data`. Relancer `./install.sh` pour mettre à jour (fichiers et registre gardés), puis
+`./conformite.sh`.
