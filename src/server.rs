@@ -21,7 +21,7 @@ use crate::server::EventWrapper::{WrappedAuth, WrappedEvent};
 use crate::subscription::Subscription;
 use futures::SinkExt;
 use futures::StreamExt;
-use governor::{Jitter, Quota, RateLimiter};
+use governor::{Quota, RateLimiter};
 use http::header::HeaderMap;
 use hyper::body::to_bytes;
 use hyper::header::ACCEPT;
@@ -741,6 +741,15 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         vec!["reason"].as_slice(),
     )
     .unwrap();
+    let rate_limited = IntCounterVec::new(
+        Opts::new(
+            "nostr_events_rate_limited_total",
+            "Events refused with rate-limited",
+        ),
+        vec!["reason"].as_slice(),
+    )
+    .unwrap();
+    registry.register(Box::new(rate_limited.clone())).unwrap();
     registry.register(Box::new(query_sub.clone())).unwrap();
     registry.register(Box::new(query_db.clone())).unwrap();
     registry.register(Box::new(write_events.clone())).unwrap();
@@ -766,6 +775,7 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         cmd_event,
         cmd_close,
         cmd_auth,
+        rate_limited,
     };
     (registry, metrics)
 }
@@ -891,6 +901,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             metadata_tx.clone(),
             payment_tx.clone(),
             shutdown_listen,
+            metrics.clone(),
         ));
         info!("db writer created");
 
@@ -1126,8 +1137,6 @@ async fn nostr_server(
     let mut conn = conn::ClientConn::new(client_info.remote_ip);
     // subscription creation rate limiting
     let mut sub_lim_opt = None;
-    // 100ms jitter when the rate limiter returns
-    let jitter = Jitter::up_to(Duration::from_millis(100));
     let sub_per_min_setting = settings.limits.subscriptions_per_min;
     if let Some(sub_per_min) = sub_per_min_setting {
         if sub_per_min > 0 {
@@ -1144,8 +1153,13 @@ async fn nostr_server(
     // this has capacity for some of the larger requests we see, which
     // should allow the DB thread to release the handle earlier.
     let (query_tx, mut query_rx) = mpsc::channel::<db::QueryResult>(20_000);
-    // Create channel for receiving NOTICEs
-    let (notice_tx, mut notice_rx) = mpsc::channel::<Notice>(128);
+    // Events of this connection that wait for their OK. Each holds a
+    // permit; with no permit left, a new event is refused at once.
+    let max_inflight = settings.limits.max_inflight_events_per_conn.max(1);
+    let inflight = Arc::new(tokio::sync::Semaphore::new(max_inflight));
+    // Create channel for receiving NOTICEs. It has room for one answer per
+    // event in flight, so that no OK is dropped.
+    let (notice_tx, mut notice_rx) = mpsc::channel::<Notice>(max_inflight + 128);
 
     // last time this client sent data (message, ping, etc.)
     let mut last_message_time = Instant::now();
@@ -1374,14 +1388,35 @@ async fn nostr_server(
                                             event: e.clone(),
                                         });
                                     }
-                                    let submit_event = SubmittedEvent {
-                                        event: e.clone(),
-                                        notice_tx: notice_tx.clone(),
-                                        source_ip: conn.ip().to_string(),
-                                        origin: client_info.origin.clone(),
-                                        user_agent: client_info.user_agent.clone(),
-                                        auth_pubkey };
-                                    event_tx.send(submit_event).await.ok();
+                                    // Never wait here: a full queue must not stop
+                                    // this connection (no reads, no OK, no
+                                    // broadcasts). Refuse at once instead (NIP-01).
+                                    let refusal = match inflight.clone().try_acquire_owned() {
+                                        Err(_) => Some(("inflight", "too many events waiting for an answer on this connection, try again later")),
+                                        Ok(permit) => {
+                                            let submit_event = SubmittedEvent {
+                                                event: e.clone(),
+                                                notice_tx: notice_tx.clone(),
+                                                source_ip: conn.ip().to_string(),
+                                                origin: client_info.origin.clone(),
+                                                user_agent: client_info.user_agent.clone(),
+                                                auth_pubkey,
+                                                inflight: Some(permit) };
+                                            match event_tx.try_send(submit_event) {
+                                                Ok(()) => None,
+                                                Err(mpsc::error::TrySendError::Full(_)) => Some(("busy", "relay is busy, try again later")),
+                                                Err(mpsc::error::TrySendError::Closed(_)) => Some(("closed", "relay is shutting down")),
+                                            }
+                                        }
+                                    };
+                                    if let Some((reason, msg)) = refusal {
+                                        metrics.rate_limited.with_label_values(&[reason]).inc();
+                                        if ws_stream.send(make_notice_message(&Notice::rate_limited(e.id.clone(), msg))).await.is_err() {
+                                            debug!("failed to send notice, closing connection (cid: {})", cid);
+                                            metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                            break;
+                                        }
+                                    }
                                     client_published_event_count += 1;
                                 } else {
                                     info!("client: {} sent a far future-dated event", cid);
@@ -1473,8 +1508,18 @@ async fn nostr_server(
                             info!("client sent duplicate subscription, ignoring (cid: {}, sub: {:?})", cid, s.id);
                         } else {
                             metrics.cmd_req.inc();
-                            if let Some(ref lim) = sub_lim_opt {
-                                lim.until_ready_with_jitter(jitter).await;
+                            // Over the limit, refuse this REQ at once (NIP-01
+                            // CLOSED). Waiting here stopped the whole
+                            // connection: no OK, no events, no pings.
+                            if sub_lim_opt.as_ref().is_some_and(|lim| lim.check().is_err()) {
+                                metrics.rate_limited.with_label_values(&["subscription_limit"]).inc();
+                                let closed = json!(["CLOSED", s.id, "rate-limited: too many subscriptions created, try again later"]);
+                                if ws_stream.send(Message::Text(closed.to_string())).await.is_err() {
+                                    debug!("failed to send message, closing connection (cid: {})", cid);
+                                    metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                    break;
+                                }
+                                continue
                             }
                             if settings.limits.limit_scrapers && s.is_scraper() {
                                 info!("subscription was scraper, ignoring (cid: {}, sub: {:?})", cid, s.id);
@@ -1603,4 +1648,5 @@ pub struct NostrMetrics {
     pub cmd_event: IntCounter,       // count of EVENT commands received
     pub cmd_close: IntCounter,       // count of CLOSE commands received
     pub cmd_auth: IntCounter,        // count of AUTH commands received
+    pub rate_limited: IntCounterVec, // count of events refused with rate-limited, by reason
 }

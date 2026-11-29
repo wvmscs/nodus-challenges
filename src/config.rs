@@ -34,6 +34,7 @@ pub struct Database {
 pub struct Grpc {
     pub event_admission_server: Option<String>,
     pub restricts_write: bool,
+    pub admission_timeout_ms: u64, // Longest wait for one admission verdict; past it, the event is admitted, as on a server error
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,7 +65,10 @@ pub struct Retention {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Limits {
-    pub messages_per_sec: Option<u32>, // Artificially slow down event writing to limit disk consumption (averaged over 1 minute)
+    pub messages_per_sec: Option<u32>, // Limit stored events per second, relay-wide (averaged over 1 minute); excess events are refused with "rate-limited:"
+    pub ephemeral_messages_per_sec: Option<u32>, // Limit ephemeral events (never stored) per second, relay-wide (averaged over 1 minute)
+    pub max_inflight_events_per_conn: usize, // Events of one connection waiting for their OK; past it, new events are refused with "rate-limited:"
+    pub admission_concurrency: usize, // Events checked at the same time (NIP-05, payment, GRPC admission)
     pub subscriptions_per_min: Option<u32>, // Artificially slow down request (db query) creation to prevent abuse (averaged over 1 minute)
     pub db_conns_per_client: Option<u32>, // How many concurrent database queries (not subscriptions) may a client have?
     pub max_blocking_threads: usize,
@@ -72,13 +76,13 @@ pub struct Limits {
     pub max_ws_message_bytes: Option<usize>,
     pub max_ws_frame_bytes: Option<usize>,
     pub broadcast_buffer: usize, // events to buffer for subscribers (prevents slow readers from consuming memory)
-    pub event_persist_buffer: usize, // events to buffer for database commits (block senders if database writes are too slow)
+    pub event_persist_buffer: usize, // events to buffer for admission and database commits; when it is full, new events are refused with "rate-limited:"
     pub event_kind_blacklist: Option<Vec<u64>>,
     pub event_kind_allowlist: Option<Vec<u64>>,
     pub limit_scrapers: bool,
     pub max_subscriptions: Option<usize>, // Maximum number of subscriptions that may be active on a single websocket connection to this relay
-    pub max_subid_length: Option<usize>, // Maximum length of subscription id as a string
-    pub max_limit: Option<usize>, // Clamps each filter's limit value to this number
+    pub max_subid_length: Option<usize>,  // Maximum length of subscription id as a string
+    pub max_limit: Option<usize>,         // Clamps each filter's limit value to this number
     pub max_event_tags: Option<usize>, // Maximum number of elements in the tags list of any event
     pub max_content_length: Option<usize>, // Maximum number of characters in the content field of any event
     pub min_pow_difficulty: Option<usize>, // Minimum PoW difficulty required for new events (NIP-13)
@@ -359,6 +363,7 @@ impl Default for Settings {
             grpc: Grpc {
                 event_admission_server: None,
                 restricts_write: false,
+                admission_timeout_ms: 2000,
             },
             network: Network {
                 port: 8080,
@@ -368,6 +373,9 @@ impl Default for Settings {
             },
             limits: Limits {
                 messages_per_sec: None,
+                ephemeral_messages_per_sec: None,
+                max_inflight_events_per_conn: 128,
+                admission_concurrency: 32,
                 subscriptions_per_min: None,
                 db_conns_per_client: None,
                 max_blocking_threads: 16,

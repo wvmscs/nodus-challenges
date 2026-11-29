@@ -149,6 +149,9 @@ $ docker run -it -p 7000:8080 \
 Options include rate-limiting, event size limits, and network address
 settings.
 
+Under load, the relay refuses events with `rate-limited:` instead of
+making clients wait: see [Event admission under load](docs/event-admission.md).
+
 ## Reverse Proxy Configuration
 
 For examples of putting the relay behind a reverse proxy (for TLS
