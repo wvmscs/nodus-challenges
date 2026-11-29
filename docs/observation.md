@@ -39,7 +39,7 @@ One JSON object per line, appended to `log_path`. Every record has `type` and
 Example:
 
 ```json
-{"type":"submit","at_ms":1731160800123,"cid":"3f2a9c1e","ip":"10.89.77.40","user_agent":null,"auth_pubkey":null,"event":{"id":"…","pubkey":"…","kind":20420,"created_at":1731160800,"content_len":412,"tags":[["t","b2-v1"]],"content":"…"}}
+{"type":"submit","at_ms":1731160800123,"cid":"3f2a9c1e","ip":"192.0.2.40","user_agent":null,"auth_pubkey":null,"event":{"id":"…","pubkey":"…","kind":20420,"created_at":1731160800,"content_len":412,"tags":[["t","b2-v1"]],"content":"…"}}
 ```
 
 Behind a reverse proxy, set `remote_ip_header` (`[network]` section, e.g.
@@ -94,7 +94,3 @@ with the B2 code, not in this repository.
 | Correspondents | No decoded frame header lets the relay pair a sender with a recipient. |
 | Encryption | No private payload contains a campaign's known test text (canary strings). |
 | Timing and volume | Recorded per conversation; the analyser reports how well send and receive times line up (no fixed threshold yet). |
-
-The correspondent check is expected to fail today: B2 frames use bitchat's wire
-format, whose header carries the sender and recipient peer IDs in clear. The
-analyser will measure it; the fix belongs to B2, not to the relay.
