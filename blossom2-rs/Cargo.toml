@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "blossom2-rs"
+description = "The Blossom server of NodusRetis (B2): blossom-rs with the operation rules of B2 (proof of work, total limit, retention, saturation, register, blocked keys, quarantine)"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Not a member of the relay's package next to it.
+[workspace]
+
+[dependencies]
+# The Blossom protocol (BUD-01/02/04/06), embeddable server, MIT.
+blossom-rs = { version = "0.5", default-features = false, features = ["server", "filesystem"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde_json = "1"
+base64 = "0.22"
+# The register of the deposits, the blocked keys and the quarantine: durable, on disk.
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+hex = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
