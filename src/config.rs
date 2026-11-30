@@ -41,7 +41,17 @@ pub struct Grpc {
 #[allow(unused)]
 pub struct Network {
     pub port: u16,
+    /// With `port`, where the relay listens when `listen` is not set: an IP address
+    /// (IPv6 with or without brackets) or a host name; empty: every interface, IPv6
+    /// first, then IPv4.
     pub address: String,
+    /// Where the relay listens, as the administrator chooses (syntax of `b2-listen`,
+    /// several separated by commas): `[2001:db8::1]:8080`, `192.0.2.1:8080`,
+    /// `host:8080`, `:8080` (every interface, IPv6 first), `iface:eth0:8080`,
+    /// `unix:/run/relay.sock` (`?mode=660`). Replaces `address` and `port`. The
+    /// environment variable `RELAY_LISTEN` replaces it. SIGHUP applies a change at once.
+    #[serde(default)]
+    pub listen: Option<String>,
     pub remote_ip_header: Option<String>, // retrieve client IP from this HTTP header if present
     pub ping_interval_seconds: u32,
 }
@@ -254,6 +264,46 @@ pub struct Settings {
     pub logging: Logging,
     pub observation: Observation,
     pub nip29: Nip29,
+    /// The configuration file it was read from, read again on SIGHUP.
+    #[serde(skip)]
+    pub config_file: Option<String>,
+}
+
+/// The environment variable that replaces `network.listen`.
+pub const LISTEN_ENV: &str = "RELAY_LISTEN";
+
+impl Network {
+    /// Where the relay listens: `RELAY_LISTEN`, else `listen`, else `address` and `port`.
+    pub fn endpoints(&self) -> Result<Vec<crate::listen::Endpoint>, String> {
+        let text = std::env::var(LISTEN_ENV)
+            .ok()
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| self.listen.clone().filter(|t| !t.trim().is_empty()));
+        if let Some(t) = text {
+            let list = crate::listen::parse_list(&t)?;
+            if list.is_empty() {
+                return Err(format!(
+                    "{LISTEN_ENV} or network.listen: no endpoint in {t:?}"
+                ));
+            }
+            return Ok(list);
+        }
+        // An IPv6 address may come with or without brackets: no « host:port » text is
+        // made, so that it is never read wrong.
+        let host = self
+            .address
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        Ok(vec![crate::listen::Endpoint::Net {
+            host: if host == "0.0.0.0" || host == "::" {
+                String::new()
+            } else {
+                host.to_string()
+            },
+            port: self.port,
+        }])
+    }
 }
 
 impl Settings {
@@ -273,7 +323,10 @@ impl Settings {
                     Ok(default_settings)
                 }
             }
-            ok => ok,
+            Ok(mut s) => {
+                s.config_file = config_file_name.clone();
+                Ok(s)
+            }
         }
     }
 
@@ -368,7 +421,8 @@ impl Default for Settings {
             network: Network {
                 port: 8080,
                 ping_interval_seconds: 300,
-                address: "0.0.0.0".to_owned(),
+                address: String::new(),
+                listen: None,
                 remote_ip_header: None,
             },
             limits: Limits {
@@ -455,6 +509,41 @@ impl Default for Settings {
                 max_age_seconds: 3600,
                 import_window_seconds: 600,
             },
+            config_file: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listen::Endpoint;
+
+    fn net(host: &str, port: u16) -> Endpoint {
+        Endpoint::Net {
+            host: host.into(),
+            port,
+        }
+    }
+
+    #[test]
+    fn the_administrator_chooses_where_the_relay_listens() {
+        let mut n = Settings::default().network;
+        // Default: every interface, IPv6 first.
+        assert_eq!(n.endpoints(), Ok(vec![net("", 8080)]));
+        // An IPv6 address, with or without brackets, never panics.
+        n.address = "2001:db8::1".into();
+        assert_eq!(n.endpoints(), Ok(vec![net("2001:db8::1", 8080)]));
+        n.address = "[2001:db8::1]".into();
+        assert_eq!(n.endpoints(), Ok(vec![net("2001:db8::1", 8080)]));
+        // The old « 0.0.0.0 » means every interface: IPv6 too.
+        n.address = "0.0.0.0".into();
+        assert_eq!(n.endpoints(), Ok(vec![net("", 8080)]));
+        n.listen = Some("[::1]:7000, unix:/run/relay.sock".into());
+        let e = n.endpoints().unwrap();
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0], net("::1", 7000));
+        n.listen = Some("host:port".into());
+        assert!(n.endpoints().is_err());
     }
 }

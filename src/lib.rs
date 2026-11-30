@@ -7,6 +7,7 @@ pub mod delegation;
 pub mod error;
 pub mod event;
 pub mod info;
+pub mod listen;
 pub mod nauthz;
 pub mod nip05;
 pub mod nip29;
