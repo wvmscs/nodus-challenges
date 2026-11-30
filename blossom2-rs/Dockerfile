@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # blossom2-rs in a container, for Docker rootless (install.sh).
 FROM rust:1.92-slim-bookworm AS build
+# blossom-rs builds xdelta3 with bindgen, which needs libclang.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends clang libclang-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
