@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The relay and blossom2-rs side by side, with Docker Compose (or Podman Compose).
+# Put this file next to a clone of this repository:
+#
+#   git clone https://github.com/wvmscs/nodus-challenges.git
+#   cp nodus-challenges/contrib/docker-compose.yml .
+#   mkdir -p docker_data/db docker_data/blossom2
+#   cp nodus-challenges/config.toml docker_data/config.toml   # then edit it
+#   docker compose up -d --build
+#
+# Update:  (cd nodus-challenges && git pull) && docker compose up -d --build
+#
+# Where each service listens is the administrator's choice:
+# - on the machine: the `ports` lines ("40001:8080" = every address of the machine;
+#   "[::1]:40001:8080" and "127.0.0.1:40001:8080" = the loopback only, for a front on
+#   the same machine);
+# - in the container: RELAY_LISTEN and BLOSSOM2_LISTEN (syntax of b2-listen; ":8080" =
+#   every interface, IPv6 first).
+# A change applies without a restart:
+#   relay:     edit docker_data/config.toml ([network] listen), then
+#              docker compose kill -s HUP nostr_relay
+#   blossom2:  docker compose exec blossom2 blossom2-rs listen <endpoints>
+services:
+  nostr_relay:
+    hostname: nostr
+    build: ./nodus-challenges
+    image: nostr-rs-relay
+    restart: unless-stopped
+    ports:
+      - 40001:8080
+    volumes:
+      - ./docker_data/db:/usr/src/app/db:rw,Z
+      - ./docker_data/config.toml:/usr/src/app/config.toml:ro,Z
+    environment:
+      RELAY_LISTEN: ":8080"
+      RUST_LOG: "warn,nostr_rs_relay=info"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10k
+        max-file: 10
+
+  blossom2:
+    hostname: blossom2
+    build: ./nodus-challenges/blossom2-rs
+    image: blossom2-rs
+    restart: unless-stopped
+    ports:
+      - 40002:8000
+    volumes:
+      # The image runs as uid 10001: `chown 10001 docker_data/blossom2` (Docker), or
+      # nothing with Podman rootless and `userns_mode: keep-id`.
+      - ./docker_data/blossom2:/data:rw,Z
+    environment:
+      BLOSSOM2_LISTEN: ":8000"
+      # The public address, behind the HTTPS front.
+      BLOSSOM2_PUBLIC_URL: "https://blossom.example.org"
+      # The addresses of the HTTPS front whose X-Forwarded-For is read; "*" only when
+      # nothing but the front reaches the port.
+      BLOSSOM2_TRUSTED_PROXY: "*"
+      BLOSSOM2_MAX_TOTAL_GB: "50"
+      BLOSSOM2_MAX_FILE_MIB: "32"
+      BLOSSOM2_KEEP_DAYS: "14"
+      RUST_LOG: "info"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10k
+        max-file: 10

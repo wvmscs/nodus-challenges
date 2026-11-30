@@ -50,4 +50,6 @@ WORKDIR ${APP}
 ENV RUST_LOG=info,nostr_rs_relay=info
 ENV APP_DATA=${APP_DATA}
 
-CMD ./nostr-rs-relay --db ${APP_DATA}
+# exec: the relay is process 1 and gets the signals itself (SIGTERM to stop, SIGHUP to
+# read where it listens again: `docker compose kill -s HUP <service>`).
+CMD ["/bin/sh", "-c", "exec ./nostr-rs-relay --db \"$APP_DATA\""]
