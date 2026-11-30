@@ -18,8 +18,9 @@ COPY ./src ./src
 COPY ./proto ./proto
 COPY ./build.rs ./build.rs
 
-# build auditable release using locked deps
-RUN rm ./target/release/deps/nostr*relay*
+# build auditable release using locked deps; forget the placeholder's build first
+# (cargo clean -p does not depend on where cargo puts its intermediate files)
+RUN cargo clean --release -p nostr-rs-relay
 RUN cargo auditable build --release --locked
 
 FROM docker.io/library/debian:bookworm-slim
