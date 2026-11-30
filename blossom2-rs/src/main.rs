@@ -16,9 +16,11 @@
 
 mod auth;
 mod check;
+mod listen;
 mod metrics;
 mod register;
 mod rules;
+mod serve;
 mod store;
 
 use std::io::{BufRead, Write as _};
@@ -44,8 +46,16 @@ use store::{Files, Records};
 #[derive(Parser, Debug)]
 #[command(version, about = "Blossom server of NodusRetis (B2)")]
 struct Args {
-    /// Address to listen on (behind the HTTPS front of the machine).
-    #[arg(long, env = "BLOSSOM2_LISTEN", default_value = "127.0.0.1:8000")]
+    /// Where the server listens, as the administrator chooses (the syntax of b2-listen,
+    /// several separated by commas): `[2001:db8::1]:8000`, `192.0.2.1:8000`,
+    /// `host:8000`, `:8000` (every interface, IPv6 first), `iface:eth0:8000`,
+    /// `unix:/run/blossom2.sock`. By default the loopback, IPv6 first: the HTTPS front
+    /// of the machine reaches it. `blossom2-rs listen` changes it while the server runs.
+    #[arg(
+        long,
+        env = "BLOSSOM2_LISTEN",
+        default_value = "[::1]:8000, 127.0.0.1:8000"
+    )]
     listen: String,
     /// Public address of the server (https://…), in the addresses it gives.
     #[arg(long, env = "BLOSSOM2_PUBLIC_URL")]
@@ -139,6 +149,10 @@ enum Cmd {
     Check,
     /// The metrics.
     Metrics,
+    /// Where the server listens. With endpoints: the server listens there at once,
+    /// without a restart (kept in the folder of the files, file `listen`); `default`:
+    /// back to `BLOSSOM2_LISTEN`. Without: shows the setting.
+    Listen { endpoints: Vec<String> },
 }
 
 /// What the requests share.
@@ -561,11 +575,12 @@ fn command(a: &Args, cmd: &Cmd) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Cmd::Check => {
-            if !check::run(&a.listen) {
+            if !check::run(&serve::listen_text(a)) {
                 std::process::exit(1);
             }
         }
-        Cmd::Metrics => print!("{}", check::get(&a.listen, "/metrics")?),
+        Cmd::Metrics => print!("{}", check::get(&serve::listen_text(a), "/metrics")?),
+        Cmd::Listen { endpoints } => serve::set_listen(a, endpoints)?,
     }
     Ok(())
 }
@@ -622,23 +637,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         "blossom2-rs {} on {} ({public_url}): {} MiB per file, {} GB in all, kept {} days, register {} days",
         env!("CARGO_PKG_VERSION"),
-        a.listen,
+        serve::listen_text(&a),
         a.max_file_mib,
         a.max_total_gb,
         a.keep_days,
         a.register_days
     );
     let app = app(rules, files, records, register, &public_url, trusted);
-    let listener = tokio::net::TcpListener::bind(&a.listen).await?;
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
-    Ok(())
+    serve::run(&a, app).await
 }
 
 #[cfg(test)]

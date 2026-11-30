@@ -12,7 +12,8 @@ RUN useradd --system --uid 10001 --home /data blossom \
     && mkdir -p /data && chown blossom /data
 COPY --from=build /src/target/release/blossom2-rs /usr/local/bin/blossom2-rs
 USER blossom
-ENV BLOSSOM2_LISTEN=0.0.0.0:8000 BLOSSOM2_DATA=/data
+# Every interface of the container, IPv6 first; the machine chooses what it publishes.
+ENV BLOSSOM2_LISTEN=:8000 BLOSSOM2_DATA=/data
 EXPOSE 8000
 VOLUME /data
 # The server answers as it must (health, preflight, list, metrics): `blossom2-rs check`.

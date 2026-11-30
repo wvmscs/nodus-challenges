@@ -43,6 +43,9 @@ BLOSSOM2_PUBLIC_URL=https://blossom.example.org ./install.sh
 ```
 
 `install.sh` prend l'image `ghcr.io/wvmscs/blossom2-rs` (mise par `./publish-image.sh`),
-sinon la construit sur place. Le serveur écoute sur `127.0.0.1:8000` ; le frontal HTTPS de la machine lui envoie le
+sinon la construit sur place. Par défaut, la machine publie le serveur sur sa boucle locale,
+`[::1]:8000` puis `127.0.0.1:8000`. L'exploitant choisit ailleurs : `BLOSSOM2_PUBLISH`, `BLOSSOM2_LISTEN`
+(même syntaxe que b2-listen : adresse, nom, `:8000` pour toutes les interfaces, `iface:eth0:8000`,
+socket Unix). En marche, sans redémarrage : `blossom2-rs listen <écoutes>`. Le frontal HTTPS de la machine lui envoie le
 nom public. Fichiers dans `~/.blossom2/data`. Relancer `./install.sh` pour mettre à jour (fichiers et registre gardés), puis
 `./conformite.sh`.

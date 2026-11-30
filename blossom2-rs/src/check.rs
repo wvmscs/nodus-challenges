@@ -1,23 +1,85 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `blossom2-rs check`: the server answers as it must, from the machine itself (the
-//! HEALTHCHECK of the image, and `conformite.sh`). Plain HTTP/1.1 on the listening port.
+//! HEALTHCHECK of the image, and `conformite.sh`). Plain HTTP/1.1 on the first endpoint
+//! that answers.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-/// The address to reach the server: its listening address, `0.0.0.0` read as
-/// `127.0.0.1`.
-fn target(listen: &str) -> String {
-    let port = listen.rsplit(':').next().unwrap_or("8000");
-    format!("127.0.0.1:{port}")
+use crate::listen::Endpoint;
+
+/// A connection to the server, over TCP or a Unix socket.
+trait Conn: Read + Write {}
+impl<T: Read + Write> Conn for T {}
+
+/// The addresses to reach the server on a network endpoint: every interface is reached
+/// on the loopback, IPv6 first.
+fn net_targets(e: &Endpoint) -> Vec<SocketAddr> {
+    match e {
+        Endpoint::Net { host, port } => {
+            let unspecified = host.is_empty()
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_unspecified());
+            if unspecified {
+                vec![
+                    SocketAddr::from((Ipv6Addr::LOCALHOST, *port)),
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, *port)),
+                ]
+            } else {
+                let mut a: Vec<SocketAddr> = (host.as_str(), *port)
+                    .to_socket_addrs()
+                    .map(|i| i.collect())
+                    .unwrap_or_default();
+                a.sort_by_key(|a| !a.is_ipv6());
+                a
+            }
+        }
+        Endpoint::Iface { name, port } => if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| &i.name == name)
+            .map(|i| SocketAddr::new(i.ip(), *port))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Reaches the server on the first endpoint that answers, from the machine itself.
+fn connect(listen: &str) -> std::io::Result<Box<dyn Conn>> {
+    let list = crate::listen::parse_list(listen)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, "no endpoint to reach");
+    for e in &list {
+        #[cfg(unix)]
+        if let Endpoint::Unix { path, .. } = e {
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(s) => {
+                    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+                    return Ok(Box::new(s));
+                }
+                Err(err) => last = err,
+            }
+            continue;
+        }
+        for a in net_targets(e) {
+            match TcpStream::connect_timeout(&a, Duration::from_secs(5)) {
+                Ok(s) => {
+                    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+                    return Ok(Box::new(s));
+                }
+                Err(err) => last = err,
+            }
+        }
+    }
+    Err(last)
 }
 
 /// One request; gives the status line, the headers and the body, as text.
 fn ask(listen: &str, method: &str, path: &str, headers: &str) -> std::io::Result<String> {
-    let mut s = TcpStream::connect(target(listen))?;
-    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut s = connect(listen)?;
     write!(
         s,
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{headers}Connection: close\r\n\r\n"

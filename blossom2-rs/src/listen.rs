@@ -28,6 +28,9 @@
 //! The same mechanism serves every listening service of B2: the web page, the direct
 //! transport, the node's control socket, the live output and the metrics.
 
+// A full copy: some of its functions are not used by this program.
+#![allow(dead_code)]
+
 use std::fmt;
 use std::future::Future;
 use std::io;
