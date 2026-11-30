@@ -90,10 +90,22 @@ description = "A newly created nostr-rs-relay.\n\nCustomize this with your own i
 #admission_timeout_ms = 2000
 
 [network]
-# Bind to this network address
-address = "0.0.0.0"
+# Where the relay listens: the administrator chooses. Several endpoints are
+# separated by commas (the syntax of b2-listen, nodus-retis):
+#   "[2001:db8::1]:8080"     this IPv6 address
+#   "192.0.2.1:8080"         this IPv4 address
+#   "relay.example:8080"     every address of the name, IPv6 first
+#   ":8080"                  every interface: [::], then 0.0.0.0
+#   "iface:eth0:8080"        every address of the interface eth0, IPv6 first
+#   "unix:/run/relay.sock"   a Unix socket (mode 0600; "?mode=660" to change it)
+# The environment variable RELAY_LISTEN replaces it.  After a change, send
+# SIGHUP to the relay (systemctl reload, kill -HUP): it listens on the new
+# endpoints at once, without a restart.
+#listen = ":8080"
 
-# Listen on this port
+# Without `listen`: this address (empty: every interface, IPv6 first, then
+# IPv4) and this port.
+#address = ""
 port = 8080
 
 # If present, read this HTTP header for logging client IP addresses.

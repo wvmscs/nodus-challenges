@@ -55,12 +55,19 @@ docker exec blossom2 blossom2-rs blocked
   `--yes`).
 - **Who put a file, or what a key put**: `blossom2-rs register <sha256 or key>`.
 - **Metrics** (OpenMetrics, from the machine only, 404 from outside): `GET /metrics` on
-  127.0.0.1, or `blossom2-rs metrics`.
+  the loopback or a Unix socket, or `blossom2-rs metrics`.
+- **Where it listens** (the administrator chooses, syntax of b2-listen, comma-separated):
+  `BLOSSOM2_LISTEN`, e.g. `[2001:db8::1]:8000`, `192.0.2.1:8000`, `host:8000`, `:8000`
+  (every interface, IPv6 first), `iface:eth0:8000`, `unix:/data/blossom2.sock?mode=660`.
+  Default: `[::1]:8000, 127.0.0.1:8000`; in the image, `:8000`. While it runs, without a
+  restart: `blossom2-rs listen <endpoints>` (`default`: back to `BLOSSOM2_LISTEN`;
+  without: shows it).
 - **Check**: `blossom2-rs check` (the HEALTHCHECK of the image) and `./conformite.sh`
   (from the machine and from outside, PASSED/FAILED per line).
 - Every block, unblock and quarantine is logged (register and server log).
 - Client address: the server reads `X-Forwarded-For` only from the front declared in
-  `BLOSSOM2_TRUSTED_PROXY` (`*` = any; `install.sh` puts `*`, the port being on 127.0.0.1).
+  `BLOSSOM2_TRUSTED_PROXY` (`*` = any; `install.sh` puts `*`, the port being published on the loopback by
+  default).
 
 ## Install (Docker rootless, never root)
 
@@ -72,8 +79,10 @@ BLOSSOM2_PUBLIC_URL=https://blossom.example.org ./install.sh
 ```
 
 `install.sh` fetches the image `ghcr.io/wvmscs/blossom2-rs` (amd64, arm64; put there by
-`./publish-image.sh`); if it cannot, it builds the image on the machine. The server listens
-on `127.0.0.1:8000` (`BLOSSOM2_PORT`); the HTTPS front of the machine
+`./publish-image.sh`); if it cannot, it builds the image on the machine. By default the
+machine publishes the server on its loopback, `[::1]:8000` then `127.0.0.1:8000`
+(`BLOSSOM2_PORT`, `BLOSSOM2_PUBLISH`, `BLOSSOM2_LISTEN`: see the head of `install.sh`;
+a Unix socket in the folder of the files is possible); the HTTPS front of the machine
 (the one of the relay) sends `https://blossom.example.org` to it. The files are in
 `~/.blossom2/data` (`BLOSSOM2_DATA`). Run `./install.sh` again to update: the files and
 the register are kept. Then `./conformite.sh` with the same `BLOSSOM2_PUBLIC_URL`.

@@ -25,11 +25,9 @@ use governor::{Quota, RateLimiter};
 use http::header::HeaderMap;
 use hyper::body::to_bytes;
 use hyper::header::ACCEPT;
-use hyper::service::{make_service_fn, service_fn};
+use hyper::service::service_fn;
 use hyper::upgrade::Upgraded;
-use hyper::{
-    header, server::conn::AddrStream, upgrade, Body, Request, Response, Server, StatusCode,
-};
+use hyper::{header, upgrade, Body, Request, Response, StatusCode};
 use nostr::key::FromPkStr;
 use nostr::key::Keys;
 use prometheus::IntCounterVec;
@@ -797,12 +795,12 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         error!("Database directory does not exist");
         return Err(Error::DatabaseDirError);
     }
-    let addr = format!(
-        "{}:{}",
-        settings.network.address.trim(),
-        settings.network.port
-    );
-    let socket_addr = addr.parse().expect("listening address not valid");
+    // Where the relay listens: the administrator's choice (`network.listen`,
+    // `RELAY_LISTEN`, or `address` and `port`), IPv6 first.
+    let endpoints = settings.network.endpoints().map_err(|e| {
+        error!("listening: {}", e);
+        Error::CustomError(e)
+    })?;
     // NIP-29 groups: the relay key comes from the environment.
     if let Err(e) = crate::nip29::init(&settings.nip29, settings.authorization.nip42_auth) {
         error!("{}", e);
@@ -855,12 +853,13 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         .build()
         .unwrap();
     // start tokio
+    let config_file = settings.config_file.clone();
     rt.block_on(async {
         let broadcast_buffer_limit = settings.limits.broadcast_buffer;
         let persist_buffer_limit = settings.limits.event_persist_buffer;
         let verified_users_active = settings.verified_users.is_active();
         let settings = settings.clone();
-        info!("listening on: {}", socket_addr);
+        info!("listening on: {}", crate::listen::list_text(&endpoints));
         // all client-submitted valid events are broadcast to every
         // other client on this channel.  This should be large enough
         // to accommodate slower readers (messages are dropped if
@@ -989,11 +988,15 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             file_bytes(x).ok()
         });
 
-        // A `Service` is needed for every connection, so this
-        // creates one from our `handle_request` function.
-        let make_svc = make_service_fn(|conn: &AddrStream| {
+        // One HTTP connection (WebSocket upgrades included) per accepted stream, on every
+        // endpoint: TCP, Unix socket or named pipe.
+        let handler = move |stream: crate::listen::Stream, peer: crate::listen::Peer| {
             let repo = repo.clone();
-            let remote_addr = conn.remote_addr();
+            // A local client (Unix socket, pipe) has no IP address: the HTTPS front in
+            // front of it gives it (`remote_ip_header`).
+            let remote_addr = peer
+                .ip()
+                .unwrap_or_else(|| SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)));
             let bcast = bcast_tx.clone();
             let event = event_tx.clone();
             let payment_tx = payment_tx.clone();
@@ -1003,8 +1006,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             let registry = registry.clone();
             let metrics = metrics.clone();
             async move {
-                // service_fn converts our function into a `Service`
-                Ok::<_, Infallible>(service_fn(move |request: Request<Body>| {
+                let svc = service_fn(move |request: Request<Body>| {
                     handle_web_request(
                         request,
                         repo.clone(),
@@ -1018,16 +1020,70 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                         registry.clone(),
                         metrics.clone(),
                     )
-                }))
+                });
+                if let Err(e) = hyper::server::conn::Http::new()
+                    .serve_connection(stream, svc)
+                    .with_upgrades()
+                    .await
+                {
+                    debug!("connection from {}: {}", peer, e);
+                }
             }
-        });
-        let server = Server::bind(&socket_addr)
-            .serve(make_svc)
-            .with_graceful_shutdown(ctrl_c_or_signal(webserver_shutdown_listen));
-        // run hyper in this thread.  This is why the thread does not return.
-        if let Err(e) = server.await {
-            eprintln!("server error: {e}");
+        };
+        let opts = crate::listen::Options::new("relay");
+        let (mut served, report) = crate::listen::serve(&endpoints, &opts, handler.clone()).await;
+        if report.bound.is_empty() {
+            error!("cannot listen: {}", report.errors.join("; "));
+            return;
         }
+        info!("listening on {}", report.bound.join(", "));
+        let mut current = endpoints;
+        // SIGHUP: the configuration file and `RELAY_LISTEN` are read again, and the relay
+        // follows a change of where it listens at once, without a restart.
+        let mut hangup =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+                .expect("could not define signal");
+        let stop = ctrl_c_or_signal(webserver_shutdown_listen);
+        tokio::pin!(stop);
+        loop {
+            tokio::select! {
+                _ = &mut stop => break,
+                _ = hangup.recv() => {
+                    let wanted = match Settings::new(&config_file) {
+                        Ok(s) => s.network.endpoints(),
+                        Err(e) => Err(format!("configuration file: {e:?}")),
+                    };
+                    let wanted = match wanted {
+                        Ok(w) => w,
+                        Err(e) => {
+                            warn!("SIGHUP: listening unchanged: {}", e);
+                            continue;
+                        }
+                    };
+                    if wanted == current {
+                        info!("SIGHUP: listening unchanged");
+                        continue;
+                    }
+                    served.stop().await;
+                    let (next, report) = crate::listen::serve(&wanted, &opts, handler.clone()).await;
+                    if report.bound.is_empty() {
+                        // Nothing could be taken: the relay goes back to where it listened.
+                        warn!(
+                            "SIGHUP: cannot listen on {}: {}; back to {}",
+                            crate::listen::list_text(&wanted),
+                            report.errors.join("; "),
+                            crate::listen::list_text(&current)
+                        );
+                        served = crate::listen::serve(&current, &opts, handler.clone()).await.0;
+                    } else {
+                        info!("SIGHUP: listening on {}", report.bound.join(", "));
+                        served = next;
+                        current = wanted;
+                    }
+                }
+            }
+        }
+        served.stop().await;
     });
     Ok(())
 }
