@@ -31,8 +31,9 @@ contenu. Version de référence : [`README.md`](README.md).
   `blocked`.
 - Quarantaine d'un fichier (réponse 451, fichier mis à part) : `blossom2-rs quarantine
   <sha256> --reason "…"`.
-- `blossom2-rs register <sha256 ou clé>` ; métriques OpenMetrics depuis la machine seule
-  (`blossom2-rs metrics`) ; `blossom2-rs check` (HEALTHCHECK) et `./conformite.sh`.
+- `blossom2-rs register <sha256 ou clé>` ; métriques OpenMetrics sur leurs propres points
+  d'écoute seulement (`BLOSSOM2_METRICS_LISTEN`, vide par défaut : pas de métriques ;
+  `blossom2-rs metrics`) ; `blossom2-rs check` (HEALTHCHECK) et `./conformite.sh`.
 - Chaque blocage, déblocage et quarantaine est journalisé.
 
 ## Installation (Docker rootless, jamais root)

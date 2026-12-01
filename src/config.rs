@@ -52,6 +52,11 @@ pub struct Network {
     /// environment variable `RELAY_LISTEN` replaces it. SIGHUP applies a change at once.
     #[serde(default)]
     pub listen: Option<String>,
+    /// Where the relay gives its metrics (`/metrics`, Prometheus text), same syntax as
+    /// `listen`. Not set: no metrics. The environment variable `RELAY_METRICS_LISTEN`
+    /// replaces it. SIGHUP applies a change at once.
+    #[serde(default)]
+    pub metrics_listen: Option<String>,
     pub remote_ip_header: Option<String>, // retrieve client IP from this HTTP header if present
     pub ping_interval_seconds: u32,
 }
@@ -272,7 +277,23 @@ pub struct Settings {
 /// The environment variable that replaces `network.listen`.
 pub const LISTEN_ENV: &str = "RELAY_LISTEN";
 
+/// The environment variable that replaces `network.metrics_listen`.
+pub const METRICS_LISTEN_ENV: &str = "RELAY_METRICS_LISTEN";
+
 impl Network {
+    /// Where the relay gives its metrics: `RELAY_METRICS_LISTEN`, else `metrics_listen`,
+    /// else nowhere (an empty list).
+    pub fn metrics_endpoints(&self) -> Result<Vec<crate::listen::Endpoint>, String> {
+        let text = std::env::var(METRICS_LISTEN_ENV)
+            .ok()
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| self.metrics_listen.clone().filter(|t| !t.trim().is_empty()));
+        match text {
+            Some(t) => crate::listen::parse_list(&t),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Where the relay listens: `RELAY_LISTEN`, else `listen`, else `address` and `port`.
     pub fn endpoints(&self) -> Result<Vec<crate::listen::Endpoint>, String> {
         let text = std::env::var(LISTEN_ENV)
@@ -469,6 +490,7 @@ impl Default for Settings {
                 ping_interval_seconds: 300,
                 address: String::new(),
                 listen: None,
+                metrics_listen: None,
                 remote_ip_header: None,
             },
             limits: Limits {
@@ -591,6 +613,21 @@ mod tests {
         assert_eq!(e[0], net("::1", 7000));
         n.listen = Some("host:port".into());
         assert!(n.endpoints().is_err());
+    }
+
+    #[test]
+    fn metrics_are_off_unless_the_administrator_chooses() {
+        let mut n = Settings::default().network;
+        if std::env::var(METRICS_LISTEN_ENV).is_ok() {
+            return;
+        }
+        assert_eq!(n.metrics_endpoints(), Ok(vec![]));
+        n.metrics_listen = Some(" ".into());
+        assert_eq!(n.metrics_endpoints(), Ok(vec![]));
+        n.metrics_listen = Some(":9100".into());
+        assert_eq!(n.metrics_endpoints(), Ok(vec![net("", 9100)]));
+        n.metrics_listen = Some("host:port".into());
+        assert!(n.metrics_endpoints().is_err());
     }
 
     #[test]

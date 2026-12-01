@@ -25,6 +25,8 @@ RUN set -e; \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+# The source commit, in the metrics (blossom2_build_info).
+ARG SOURCE_COMMIT
 RUN xcargo build --release --locked \
     && cp "target/$(cat /target-arch)-unknown-linux-gnu/release/blossom2-rs" /blossom2-rs \
     && mkdir /data

@@ -109,6 +109,25 @@ description = "A newly created nostr-rs-relay.\n\nCustomize this with your own i
 #address = ""
 port = 8080
 
+# Where the relay gives its metrics (GET /metrics, Prometheus text format), same
+# syntax as `listen`. Not set: no metrics. Never on the endpoints of `listen`.
+# The environment variable RELAY_METRICS_LISTEN replaces it. SIGHUP applies a
+# change at once. The metrics:
+#   nostr_connections_open, nostr_connections_total   client connections
+#   nostr_subscriptions_open                          REQ open, all connections
+#   nostr_event_queue, nostr_event_queue_max          events waiting to be stored
+#   nostr_db_bytes, nostr_db_connections              SQLite files, connections
+#   nostr_nip29_groups                                NIP-29 groups
+#   nostr_query_seconds, nostr_filter_seconds,
+#   nostr_events_write_seconds                        durations (histograms)
+#   nostr_cmd_{req,event,close,auth}_total            commands received
+#   nostr_events_sent_total{source}                   events sent to clients
+#   nostr_events_rate_limited_total                   events refused (rate)
+#   nostr_query_abort_total{reason},
+#   nostr_disconnects_total{reason}                   aborts, disconnections
+#   nostr_relay_build_info{version,commit}            version (value 1)
+#metrics_listen = ":9100"
+
 # If present, read this HTTP header for logging client IP addresses.
 # Examples for common proxies, cloudflare:
 #remote_ip_header = "x-forwarded-for"

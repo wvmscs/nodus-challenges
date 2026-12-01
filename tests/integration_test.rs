@@ -78,3 +78,76 @@ async fn publish_test() -> Result<()> {
     let _res = relay.shutdown_tx.send(());
     Ok(())
 }
+
+/// The metrics are only on their own endpoint, chosen by the administrator.
+#[tokio::test]
+async fn metrics_are_only_on_their_own_endpoint() -> Result<()> {
+    let mport = common::get_available_port().unwrap();
+    let relay = common::start_relay_with(|s, _| {
+        s.network.metrics_listen = Some(format!("127.0.0.1:{mport}"));
+    })?;
+    common::wait_for_healthy_relay(&relay).await?;
+    let client = hyper::Client::new();
+    let public = client
+        .get(format!("http://127.0.0.1:{}/metrics", relay.port).parse()?)
+        .await?;
+    assert_ne!(public.status(), hyper::StatusCode::OK);
+    let mut text = String::new();
+    for _ in 0..100 {
+        if let Ok(r) = client
+            .get(format!("http://127.0.0.1:{mport}/metrics").parse()?)
+            .await
+        {
+            assert_eq!(r.status(), hyper::StatusCode::OK);
+            text = String::from_utf8(hyper::body::to_bytes(r.into_body()).await?.to_vec())?;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for name in [
+        "nostr_relay_build_info{",
+        "nostr_connections_open ",
+        "nostr_subscriptions_open ",
+        "nostr_event_queue ",
+        "nostr_event_queue_max ",
+        "nostr_nip29_groups ",
+    ] {
+        assert!(text.contains(name), "{name} missing in:\n{text}");
+    }
+    // An open WebSocket and its subscription are counted, and no more once closed.
+    let fetch = |client: hyper::Client<hyper::client::HttpConnector>| async move {
+        let r = client
+            .get(format!("http://127.0.0.1:{mport}/metrics").parse().unwrap())
+            .await
+            .unwrap();
+        String::from_utf8(hyper::body::to_bytes(r.into_body()).await.unwrap().to_vec()).unwrap()
+    };
+    let (mut ws, _) = connect_async(format!("ws://127.0.0.1:{}", relay.port)).await?;
+    ws.send(tokio_tungstenite::tungstenite::Message::Text(
+        r#"["REQ","m",{"kinds":[1]}]"#.into(),
+    ))
+    .await?;
+    let _eose = ws.next().await;
+    let text = fetch(client.clone()).await;
+    assert!(text.contains("nostr_connections_open 1\n"), "{text}");
+    assert!(text.contains("nostr_subscriptions_open 1\n"), "{text}");
+    ws.close(None).await?;
+    let mut closed = false;
+    for _ in 0..100 {
+        let text = fetch(client.clone()).await;
+        if text.contains("nostr_connections_open 0\n")
+            && text.contains("nostr_subscriptions_open 0\n")
+        {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(closed);
+    let other = client
+        .get(format!("http://127.0.0.1:{mport}/").parse()?)
+        .await?;
+    assert_eq!(other.status(), hyper::StatusCode::NOT_FOUND);
+    relay.shutdown_tx.send(()).ok();
+    Ok(())
+}

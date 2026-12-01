@@ -5,6 +5,7 @@ use crate::config::{Settings, VerifiedUsersMode};
 use crate::conn;
 use crate::db;
 use crate::db::SubmittedEvent;
+use crate::db::DB_FILE;
 use crate::error::{Error, Result};
 use crate::event::Event;
 use crate::event::EventCmd;
@@ -32,6 +33,7 @@ use nostr::key::FromPkStr;
 use nostr::key::Keys;
 use prometheus::IntCounterVec;
 use prometheus::IntGauge;
+use prometheus::IntGaugeVec;
 use prometheus::{Encoder, Histogram, HistogramOpts, IntCounter, Opts, Registry, TextEncoder};
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -73,7 +75,6 @@ async fn handle_web_request(
     payment_tx: tokio::sync::broadcast::Sender<PaymentMessage>,
     shutdown: Receiver<()>,
     favicon: Option<Vec<u8>>,
-    registry: Registry,
     metrics: NostrMetrics,
 ) -> Result<Response<Body>, Infallible> {
     match (
@@ -211,18 +212,6 @@ async fn handle_web_request(
                 .status(200)
                 .header("Content-Type", "text/plain")
                 .body(Body::from("Please use a Nostr client to connect."))
-                .unwrap())
-        }
-        ("/metrics", false) => {
-            let mut buffer = vec![];
-            let encoder = TextEncoder::new();
-            let metric_families = registry.gather();
-            encoder.encode(&metric_families, &mut buffer).unwrap();
-
-            Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "text/plain")
-                .body(Body::from(buffer))
                 .unwrap())
         }
         ("/favicon.ico", false) => {
@@ -747,6 +736,57 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         vec!["reason"].as_slice(),
     )
     .unwrap();
+    let connections_open = IntGauge::with_opts(Opts::new(
+        "nostr_connections_open",
+        "Client connections open now",
+    ))
+    .unwrap();
+    let subscriptions_open = IntGauge::with_opts(Opts::new(
+        "nostr_subscriptions_open",
+        "Subscriptions (REQ) open now, all connections",
+    ))
+    .unwrap();
+    let event_queue = IntGauge::with_opts(Opts::new(
+        "nostr_event_queue",
+        "Events waiting to be checked and stored",
+    ))
+    .unwrap();
+    let event_queue_max = IntGauge::with_opts(Opts::new(
+        "nostr_event_queue_max",
+        "Size of the event queue (event_persist_buffer)",
+    ))
+    .unwrap();
+    let db_bytes = IntGauge::with_opts(Opts::new(
+        "nostr_db_bytes",
+        "Size of the SQLite database files",
+    ))
+    .unwrap();
+    let nip29_groups =
+        IntGauge::with_opts(Opts::new("nostr_nip29_groups", "NIP-29 groups kept")).unwrap();
+    let build_info = IntGaugeVec::new(
+        Opts::new("nostr_relay_build_info", "Version of the relay (value 1)"),
+        &["version", "commit"],
+    )
+    .unwrap();
+    build_info
+        .with_label_values(&[
+            env!("CARGO_PKG_VERSION"),
+            option_env!("SOURCE_COMMIT")
+                .filter(|c| !c.is_empty())
+                .unwrap_or("unknown"),
+        ])
+        .set(1);
+    for g in [
+        &connections_open,
+        &subscriptions_open,
+        &event_queue,
+        &event_queue_max,
+        &db_bytes,
+        &nip29_groups,
+    ] {
+        registry.register(Box::new(g.clone())).unwrap();
+    }
+    registry.register(Box::new(build_info)).unwrap();
     registry.register(Box::new(rate_limited.clone())).unwrap();
     registry.register(Box::new(query_sub.clone())).unwrap();
     registry.register(Box::new(query_db.clone())).unwrap();
@@ -774,6 +814,12 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         cmd_close,
         cmd_auth,
         rate_limited,
+        connections_open,
+        subscriptions_open,
+        event_queue,
+        event_queue_max,
+        db_bytes,
+        nip29_groups,
     };
     (registry, metrics)
 }
@@ -799,6 +845,11 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
     // `RELAY_LISTEN`, or `address` and `port`), IPv6 first.
     let endpoints = settings.network.endpoints().map_err(|e| {
         error!("listening: {}", e);
+        Error::CustomError(e)
+    })?;
+    // Where the relay gives its metrics: nowhere unless the administrator chooses.
+    let metrics_endpoints = settings.network.metrics_endpoints().map_err(|e| {
+        error!("metrics: {}", e);
         Error::CustomError(e)
     })?;
     // NIP-29 groups: the relay key comes from the environment, else from the data folder.
@@ -992,6 +1043,44 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             file_bytes(x).ok()
         });
 
+        // The metrics, on their own endpoints: `GET /metrics` only.
+        let metrics_handler = {
+            let registry = registry.clone();
+            let metrics = metrics.clone();
+            let event_tx = event_tx.clone();
+            let settings = settings.clone();
+            move |stream: crate::listen::Stream, peer: crate::listen::Peer| {
+                let registry = registry.clone();
+                let metrics = metrics.clone();
+                let event_tx = event_tx.clone();
+                let settings = settings.clone();
+                async move {
+                    let svc = service_fn(move |request: Request<Body>| {
+                        let response = if request.uri().path() == "/metrics"
+                            && (request.method() == hyper::Method::GET
+                                || request.method() == hyper::Method::HEAD)
+                        {
+                            let text = metrics_text(&registry, &metrics, &event_tx, &settings);
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header("Content-Type", "text/plain; version=0.0.4")
+                                .body(Body::from(text))
+                        } else {
+                            Response::builder()
+                                .status(StatusCode::NOT_FOUND)
+                                .body(Body::empty())
+                        };
+                        async move { response }
+                    });
+                    if let Err(e) = hyper::server::conn::Http::new()
+                        .serve_connection(stream, svc)
+                        .await
+                    {
+                        debug!("metrics connection from {}: {}", peer, e);
+                    }
+                }
+            }
+        };
         // One HTTP connection (WebSocket upgrades included) per accepted stream, on every
         // endpoint: TCP, Unix socket or named pipe.
         let handler = move |stream: crate::listen::Stream, peer: crate::listen::Peer| {
@@ -1007,7 +1096,6 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             let stop = invoke_shutdown.clone();
             let settings = settings.clone();
             let favicon = favicon.clone();
-            let registry = registry.clone();
             let metrics = metrics.clone();
             async move {
                 let svc = service_fn(move |request: Request<Body>| {
@@ -1021,7 +1109,6 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                         payment_tx.clone(),
                         stop.subscribe(),
                         favicon.clone(),
-                        registry.clone(),
                         metrics.clone(),
                     )
                 });
@@ -1042,8 +1129,12 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         }
         info!("listening on {}", report.bound.join(", "));
         let mut current = endpoints;
-        // SIGHUP: the configuration file and `RELAY_LISTEN` are read again, and the relay
-        // follows a change of where it listens at once, without a restart.
+        let metrics_opts = crate::listen::Options::new("metrics");
+        let mut metrics_served = start_metrics(&metrics_endpoints, &metrics_opts, &metrics_handler).await;
+        let mut metrics_current = metrics_endpoints;
+        // SIGHUP: the configuration file, `RELAY_LISTEN` and `RELAY_METRICS_LISTEN` are read
+        // again, and the relay follows a change of where it listens at once, without a
+        // restart.
         let mut hangup =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
                 .expect("could not define signal");
@@ -1053,11 +1144,34 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             tokio::select! {
                 _ = &mut stop => break,
                 _ = hangup.recv() => {
-                    let wanted = match Settings::new(&config_file) {
-                        Ok(s) => s.network.endpoints(),
-                        Err(e) => Err(format!("configuration file: {e:?}")),
+                    let network = match Settings::new(&config_file) {
+                        Ok(s) => s.network,
+                        Err(e) => {
+                            warn!("SIGHUP: configuration file: {:?}; listening unchanged", e);
+                            continue;
+                        }
                     };
-                    let wanted = match wanted {
+                    match network.metrics_endpoints() {
+                        Err(e) => warn!("SIGHUP: metrics unchanged: {}", e),
+                        Ok(wanted) if wanted == metrics_current => {}
+                        Ok(wanted) => {
+                            if let Some(m) = metrics_served.take() {
+                                m.stop().await;
+                            }
+                            metrics_served = start_metrics(&wanted, &metrics_opts, &metrics_handler).await;
+                            if metrics_served.is_none() && !wanted.is_empty() {
+                                warn!(
+                                    "SIGHUP: back to metrics on {}",
+                                    crate::listen::list_text(&metrics_current)
+                                );
+                                metrics_served =
+                                    start_metrics(&metrics_current, &metrics_opts, &metrics_handler).await;
+                            } else {
+                                metrics_current = wanted;
+                            }
+                        }
+                    }
+                    let wanted = match network.endpoints() {
                         Ok(w) => w,
                         Err(e) => {
                             warn!("SIGHUP: listening unchanged: {}", e);
@@ -1087,9 +1201,37 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                 }
             }
         }
+        if let Some(m) = metrics_served {
+            m.stop().await;
+        }
         served.stop().await;
     });
     Ok(())
+}
+
+/// Serves the metrics on `endpoints`; `None` when there is none, or when none could be
+/// taken.
+async fn start_metrics<H, F>(
+    endpoints: &[crate::listen::Endpoint],
+    opts: &crate::listen::Options,
+    handler: &H,
+) -> Option<crate::listen::Served>
+where
+    H: Fn(crate::listen::Stream, crate::listen::Peer) -> F + Clone + Send + Sync + 'static,
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if endpoints.is_empty() {
+        info!("metrics: off");
+        return None;
+    }
+    let (served, report) = crate::listen::serve(endpoints, opts, handler.clone()).await;
+    if report.bound.is_empty() {
+        warn!("metrics: cannot listen: {}", report.errors.join("; "));
+        served.stop().await;
+        return None;
+    }
+    info!("metrics on {}", report.bound.join(", "));
+    Some(served)
 }
 
 /// Nostr protocol messages from a client
@@ -1261,6 +1403,7 @@ async fn nostr_server(
 
     // Measure connections
     metrics.connections.inc();
+    let mut open = OpenCounts::new(&metrics);
 
     if settings.authorization.nip42_auth {
         conn.generate_auth_challenge();
@@ -1601,6 +1744,7 @@ async fn nostr_server(
                             let (abandon_query_tx, abandon_query_rx) = oneshot::channel::<()>();
                             match conn.subscribe(s.clone()) {
                                 Ok(()) => {
+                                    open.set_subscriptions(conn.subscriptions().len());
                                     // when we insert, if there was a previous query running with the same name, cancel it.
                                     if let Some(previous_query) = running_queries.insert(s.id.clone(), abandon_query_tx) {
                                         previous_query.send(()).ok();
@@ -1636,6 +1780,7 @@ async fn nostr_server(
                             // stop checking new events against
                             // the subscription
                             conn.unsubscribe(&c);
+                            open.set_subscriptions(conn.subscriptions().len());
                         } else {
                             info!("invalid command ignored");
                             if ws_stream.send(make_notice_message(&Notice::message("could not parse command".into()))).await.is_err() {
@@ -1709,4 +1854,79 @@ pub struct NostrMetrics {
     pub cmd_close: IntCounter,       // count of CLOSE commands received
     pub cmd_auth: IntCounter,        // count of AUTH commands received
     pub rate_limited: IntCounterVec, // count of events refused with rate-limited, by reason
+    pub connections_open: IntGauge,  // client connections open now
+    pub subscriptions_open: IntGauge, // subscriptions open now
+    pub event_queue: IntGauge,       // events waiting in the persist queue (read at scrape)
+    pub event_queue_max: IntGauge,   // size of the persist queue
+    pub db_bytes: IntGauge,          // size of the SQLite files (read at scrape)
+    pub nip29_groups: IntGauge,      // NIP-29 groups (read at scrape)
+}
+
+/// Counts one open connection and its subscriptions, and takes them off when the
+/// connection ends, whatever way it ends.
+struct OpenCounts {
+    connections: IntGauge,
+    subscriptions: IntGauge,
+    mine: i64,
+}
+
+impl OpenCounts {
+    fn new(m: &NostrMetrics) -> Self {
+        m.connections_open.inc();
+        OpenCounts {
+            connections: m.connections_open.clone(),
+            subscriptions: m.subscriptions_open.clone(),
+            mine: 0,
+        }
+    }
+
+    /// The connection has `n` subscriptions now.
+    fn set_subscriptions(&mut self, n: usize) {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        self.subscriptions.add(n - self.mine);
+        self.mine = n;
+    }
+}
+
+impl Drop for OpenCounts {
+    fn drop(&mut self) {
+        self.connections.dec();
+        self.subscriptions.sub(self.mine);
+    }
+}
+
+/// The text of `/metrics`: the gauges read at this moment, then every metric.
+fn metrics_text(
+    registry: &Registry,
+    metrics: &NostrMetrics,
+    event_tx: &tokio::sync::mpsc::Sender<SubmittedEvent>,
+    settings: &Settings,
+) -> Vec<u8> {
+    let max = event_tx.max_capacity();
+    let queued = max.saturating_sub(event_tx.capacity());
+    metrics
+        .event_queue
+        .set(i64::try_from(queued).unwrap_or(i64::MAX));
+    metrics
+        .event_queue_max
+        .set(i64::try_from(max).unwrap_or(i64::MAX));
+    if settings.database.engine == "sqlite" && !settings.database.in_memory {
+        let dir = Path::new(&settings.database.data_directory);
+        let bytes: u64 = [DB_FILE, "nostr.db-wal", "nostr.db-shm"]
+            .iter()
+            .filter_map(|f| std::fs::metadata(dir.join(f)).ok())
+            .map(|m| m.len())
+            .sum();
+        metrics
+            .db_bytes
+            .set(i64::try_from(bytes).unwrap_or(i64::MAX));
+    }
+    metrics
+        .nip29_groups
+        .set(i64::try_from(crate::nip29::group_count()).unwrap_or(i64::MAX));
+    let mut buffer = vec![];
+    TextEncoder::new()
+        .encode(&registry.gather(), &mut buffer)
+        .ok();
+    buffer
 }

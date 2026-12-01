@@ -641,6 +641,12 @@ pub fn init(cfg: &Nip29Config, nip42_auth: bool, data_dir: &str) -> Result<(), S
     Ok(())
 }
 
+/// The number of groups the relay holds (0 when NIP-29 is off).
+#[must_use]
+pub fn group_count() -> usize {
+    state_read().map_or(0, |s| s.groups.len())
+}
+
 fn state_read() -> Option<std::sync::RwLockReadGuard<'static, State>> {
     STATE
         .get()

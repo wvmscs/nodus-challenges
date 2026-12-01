@@ -37,6 +37,8 @@ COPY ./build.rs ./build.rs
 # build auditable release using locked deps; forget the placeholder's build first
 # (cargo clean -p does not depend on where cargo puts its intermediate files)
 RUN xcargo clean --release -p nostr-rs-relay
+# The source commit, in the metrics (nostr_relay_build_info).
+ARG SOURCE_COMMIT
 RUN xcargo auditable build --release --locked
 # What the last stage copies: the program and its empty data folder.
 RUN mkdir -p /app/db \
