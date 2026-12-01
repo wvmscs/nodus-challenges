@@ -73,10 +73,12 @@ pub fn set_listen(a: &Args, given: &[String]) -> Result<(), Box<dyn std::error::
     println!("listen: {}", listen_text(a));
     match std::fs::read_to_string(pid_file(a)) {
         Ok(pid) => {
-            let ok = std::process::Command::new("kill")
-                .args(["-HUP", pid.trim()])
-                .status()
-                .is_ok_and(|s| s.success());
+            // Through the system call, not the `kill` program: the image has none.
+            let ok = pid.trim().parse::<libc::pid_t>().is_ok_and(|p| {
+                // SAFETY: kill(2) with a process number and a signal number; no memory
+                // is shared.
+                unsafe { libc::kill(p, libc::SIGHUP) == 0 }
+            });
             if ok {
                 println!("the server listens there now (see its log)");
             } else {

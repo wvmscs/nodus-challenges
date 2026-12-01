@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# cargo for the target of the image (Dockerfile): /target-arch holds x86_64 or aarch64.
+# The C parts (SQLite, ring…) use the C compiler of the target, <arch>-linux-gnu-gcc.
+set -eu
+a="$(cat /target-arch)"
+t="$a-unknown-linux-gnu"
+T="$(echo "$t" | tr 'a-z-' 'A-Z_')"
+export CARGO_BUILD_TARGET="$t"
+export "CARGO_TARGET_${T}_LINKER=$a-linux-gnu-gcc"
+export "CC_$(echo "$t" | tr - _)=$a-linux-gnu-gcc"
+# bindgen reads the C headers of the target, when they are those of another architecture.
+if [ -d "/usr/$a-linux-gnu/include" ]; then
+    export "BINDGEN_EXTRA_CLANG_ARGS_$(echo "$t" | tr - _)=--sysroot=/usr/$a-linux-gnu"
+fi
+exec cargo "$@"
