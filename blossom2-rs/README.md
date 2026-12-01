@@ -14,7 +14,7 @@ French version: [`README.fr.md`](README.fr.md).
 - The protocol is [blossom-rs](https://crates.io/crates/blossom-rs) (MIT): BUD-01 (get),
   BUD-02 (upload, delete), BUD-06 (« would you take this file? »). Not copied: a
   dependency.
-- This program adds the operation rules of B2 (decision of the owner, 28/11/2026):
+- This program adds the operation rules of B2:
 
 | Rule | Value | Setting |
 | --- | --- | --- |

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Builds the image for amd64 and arm64 and puts it on ghcr.io, so that install.sh fetches
-# it instead of building it. Run by hand by the owner (no GitHub runner), after
+# it instead of building it. Run by hand, after
 # `docker login ghcr.io` with a token that may write packages.
 #
 #   ./publish-image.sh            # tag latest and the version of Cargo.toml

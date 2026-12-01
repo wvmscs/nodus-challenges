@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Local copy of `b2-listen` (crate `crates/b2-listen` of nodus-retis, commit
-//! c8b128276e8a), with the same syntax: the owner chose a copy, not a dependency
-//! (2026-11-30). When the original changes, copy it again here.
+//! c8b128276e8a), with the same syntax: a copy, not a dependency. When the original
+//! changes, copy it again here.
 //!
-//! Where a B2 service listens, as the administrator chooses (owner's rule, 2026-11-30).
+//! Where a B2 service listens, as the administrator chooses.
 //!
 //! B2 never imposes « 127.0.0.1 only ». Each service that accepts connections takes a list
 //! of [`Endpoint`]s, written by the administrator:

@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # Relay observation
 
-B2 qualification campaigns observe **their own traffic** on our private test
+B2 qualification campaigns observe **their own traffic** on a test
 relay. The goal of this first step is twofold:
 
 1. check that the flows the relay receives conform to the protocol;

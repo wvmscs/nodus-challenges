@@ -13,7 +13,7 @@ contenu. Version de référence : [`README.md`](README.md).
 
 - Le protocole est celui de [blossom-rs](https://crates.io/crates/blossom-rs) (MIT),
   utilisé comme dépendance : BUD-01, BUD-02, BUD-06.
-- Ce programme ajoute les règles d'exploitation de B2 (décision du 28/11/2026) :
+- Ce programme ajoute les règles d'exploitation de B2 :
   32 Mio par fichier, 50 Go au total, preuve de travail NIP-13 de 20 bits jusqu'à 1 Mio
   et 24 au-delà, garde 14 jours, +2 bits par tranche de 5 % à partir de 80 %, refus
   « full » à partir de 95 %.

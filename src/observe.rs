@@ -3,7 +3,7 @@
 
 //! Relay observation for B2 qualification campaigns.
 //!
-//! B2 campaigns observe their own traffic on our private test relay, to check
+//! B2 campaigns observe their own traffic on a test relay, to check
 //! that it conforms to the protocol and that what a relay operator can see
 //! does not reveal who talks to whom. This module therefore records everything
 //! the relay itself learns, as one JSON object per line:

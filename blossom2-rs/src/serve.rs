@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where the server listens: the administrator chooses (owner's rule, 2026-11-30;
-//! decision `docs/decisions/2026-11-30-listening-endpoints.md` of nodus-retis).
+//! Where the server listens: the administrator chooses.
 //!
 //! - `BLOSSOM2_LISTEN` (or `--listen`) gives the endpoints, with the syntax of b2-listen
 //!   ([`crate::listen`]). Default: the loopback, `[::1]` then `127.0.0.1`.

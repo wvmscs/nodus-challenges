@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The operation rules of a B2 Blossom server (owner, 28/11/2026): the size of a file and
+//! The operation rules of a B2 Blossom server: the size of a file and
 //! of all files, the proof of work against floods, the time a file is kept, and what the
 //! server does when it gets full.
 
