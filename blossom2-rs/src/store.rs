@@ -30,6 +30,14 @@ impl Files {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The folder takes a write (the metrics): a small file, written then removed.
+    pub fn writable(&self) -> bool {
+        let probe = self.dir.join(".probe");
+        let ok = std::fs::write(&probe, b"probe").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        ok
+    }
+
     /// Bytes of all the files.
     pub fn used(&self) -> u64 {
         self.lock().total_bytes()

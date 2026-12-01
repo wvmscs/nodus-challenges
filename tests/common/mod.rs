@@ -101,7 +101,7 @@ pub async fn wait_for_healthy_relay(relay: &Relay) -> Result<()> {
 
 static PORT_COUNTER: AtomicU16 = AtomicU16::new(4030);
 
-fn get_available_port() -> Option<u16> {
+pub fn get_available_port() -> Option<u16> {
     let startsearch = PORT_COUNTER.fetch_add(10, Ordering::SeqCst);
     if startsearch >= 20000 {
         // wrap around

@@ -114,8 +114,9 @@ type Check = (
     Box<dyn Fn(&str) -> bool>,
 );
 
-/// Runs the checks; prints PASSED or FAILED for each; true when all pass.
-pub fn run(listen: &str) -> bool {
+/// Runs the checks; prints PASSED or FAILED for each; true when all pass. The metrics
+/// are checked on their own endpoints, when there are some.
+pub fn run(listen: &str, metrics_listen: &str) -> bool {
     let zero = "0".repeat(64);
     let checks: [Check; 5] = [
         (
@@ -147,17 +148,26 @@ pub fn run(listen: &str) -> bool {
             Box::new(|a| status(a) == 401),
         ),
         (
-            "metrics",
+            "no metrics on the endpoints of the server",
             "GET",
             "/metrics".into(),
             "",
-            Box::new(|a| status(a) == 200 && a.contains("blossom2_bytes_used")),
+            Box::new(|a| status(a) == 404),
         ),
     ];
     let mut all = true;
     for (name, method, path, headers, ok) in checks {
         let pass = ask(listen, method, &path, headers).is_ok_and(|a| ok(&a));
         println!("{}: {name}", if pass { "PASSED" } else { "FAILED" });
+        all &= pass;
+    }
+    if !metrics_listen.trim().is_empty() {
+        let pass = ask(metrics_listen, "GET", "/metrics", "").is_ok_and(|a| {
+            status(&a) == 200
+                && a.contains("blossom2_ready{part=\"register\"} 1")
+                && a.contains("blossom2_ready{part=\"data\"} 1")
+        });
+        println!("{}: metrics", if pass { "PASSED" } else { "FAILED" });
         all &= pass;
     }
     all

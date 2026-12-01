@@ -63,6 +63,17 @@ fn main() {
         process::exit(1);
     });
 
+    // Started as root in a container: the data folder goes to the account of the image,
+    // and the relay runs as that account.
+    let data_dir = args
+        .db
+        .clone()
+        .unwrap_or_else(|| settings.database.data_directory.clone());
+    if let Err(e) = nostr_rs_relay::run_as::drop_root(Path::new(&data_dir)) {
+        eprintln!("{e}");
+        process::exit(1);
+    }
+
     // setup tracing
     if settings.diagnostics.tracing {
         // enable tracing with tokio-console

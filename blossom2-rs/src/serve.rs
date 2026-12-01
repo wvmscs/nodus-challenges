@@ -8,6 +8,8 @@
 //!   in the file `listen` of the folder of the files, then tells the server (SIGHUP,
 //!   through the file `blossom2.pid`). The server listens there at once, without a
 //!   restart. `blossom2-rs listen default` goes back to `BLOSSOM2_LISTEN`.
+//! - `BLOSSOM2_METRICS_LISTEN` (or `--metrics-listen`) gives the endpoints of the metrics,
+//!   same syntax. Empty (the default): no metrics.
 
 use std::net::{Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -134,10 +136,18 @@ async fn peer_info(mut req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Binds the endpoints of `text`; the connections go to `tx`.
+/// Binds the endpoints of `list`; the connections go to `tx`.
 async fn bind(
     list: &[Endpoint],
     tx: &mpsc::Sender<(Stream, Peer)>,
+) -> (listen::Served, listen::Report) {
+    bind_as(list, tx, "blossom2").await
+}
+
+async fn bind_as(
+    list: &[Endpoint],
+    tx: &mpsc::Sender<(Stream, Peer)>,
+    name: &'static str,
 ) -> (listen::Served, listen::Report) {
     let tx = tx.clone();
     let handler = move |stream, peer| {
@@ -146,26 +156,57 @@ async fn bind(
             let _ = tx.send((stream, peer)).await;
         }
     };
-    listen::serve(list, &listen::Options::new("blossom2"), handler).await
+    listen::serve(list, &listen::Options::new(name), handler).await
 }
 
-/// Serves `app` until Ctrl-C or SIGTERM, and follows a change of the endpoints (SIGHUP).
-pub async fn run(a: &Args, app: Router) -> Result<(), Box<dyn std::error::Error>> {
+/// Serves `app` on the connections of `rx`.
+fn spawn_http(rx: mpsc::Receiver<(Stream, Peer)>, app: Router) -> tokio::task::JoinHandle<()> {
+    let app = app.layer(axum::middleware::from_fn(peer_info));
+    tokio::spawn(async move {
+        let _ = axum::serve(
+            Accepted(rx),
+            app.into_make_service_with_connect_info::<PeerAddr>(),
+        )
+        .await;
+    })
+}
+
+/// Serves the metrics on the endpoints of `BLOSSOM2_METRICS_LISTEN`, if any.
+async fn metrics(
+    a: &Args,
+    app: Router,
+) -> Result<Option<(listen::Served, tokio::task::JoinHandle<()>)>, Box<dyn std::error::Error>> {
+    let list = listen::parse_list(&a.metrics_listen)
+        .map_err(|e| format!("BLOSSOM2_METRICS_LISTEN: {e}"))?;
+    if list.is_empty() {
+        tracing::info!("metrics: off");
+        return Ok(None);
+    }
+    let (tx, rx) = mpsc::channel(16);
+    let (served, report) = bind_as(&list, &tx, "metrics").await;
+    if report.bound.is_empty() {
+        return Err(format!("metrics: cannot listen: {}", report.errors.join("; ")).into());
+    }
+    tracing::info!("metrics on {}", report.bound.join(", "));
+    Ok(Some((served, spawn_http(rx, app))))
+}
+
+/// Serves `app` until Ctrl-C or SIGTERM, and follows a change of the endpoints (SIGHUP);
+/// serves `metrics_app` on the endpoints of the metrics.
+pub async fn run(
+    a: &Args,
+    app: Router,
+    metrics_app: Router,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut current = endpoints(&listen_text(a))?;
+    let metrics = metrics(a, metrics_app).await?;
     let (tx, rx) = mpsc::channel(256);
     let (mut served, report) = bind(&current, &tx).await;
     if report.bound.is_empty() {
         return Err(format!("cannot listen: {}", report.errors.join("; ")).into());
     }
     let _ = std::fs::write(pid_file(a), std::process::id().to_string());
-    let app = app.layer(axum::middleware::from_fn(peer_info));
-    let http = tokio::spawn(async move {
-        let _ = axum::serve(
-            Accepted(rx),
-            app.into_make_service_with_connect_info::<PeerAddr>(),
-        )
-        .await;
-    });
+    let http = spawn_http(rx, app);
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     loop {
@@ -203,6 +244,10 @@ pub async fn run(a: &Args, app: Router) -> Result<(), Box<dyn std::error::Error>
     }
     served.stop().await;
     http.abort();
+    if let Some((m, h)) = metrics {
+        m.stop().await;
+        h.abort();
+    }
     let _ = std::fs::remove_file(pid_file(a));
     Ok(())
 }

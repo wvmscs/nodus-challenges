@@ -33,6 +33,17 @@ impl Drop for Dir {
     }
 }
 
+fn app(
+    rules: Rules,
+    files: Files,
+    records: Records,
+    register: Register,
+    public_url: &str,
+    trusted: Option<Vec<IpAddr>>,
+) -> axum::Router {
+    apps(rules, files, records, register, public_url, trusted).0
+}
+
 struct Server {
     app: axum::Router,
     register: Register,
@@ -315,23 +326,51 @@ async fn v11_the_server_fetches_transforms_and_shows_nothing() {
 }
 
 #[tokio::test]
-async fn v12_the_metrics_are_for_the_machine_only() {
-    let s = server(no_pow());
+async fn v12_the_metrics_are_on_their_own_endpoints_only() {
+    let dir = Dir::new();
+    let (app, metrics) = apps(
+        no_pow(),
+        Files::open(dir.path()).unwrap(),
+        Records::default(),
+        Register::in_memory(),
+        "http://localhost",
+        None,
+    );
     let at = |ip: [u8; 4]| {
         let mut r = Request::get("/metrics").body(Body::empty()).unwrap();
         r.extensions_mut()
             .insert(ConnectInfo(SocketAddr::from((ip, 40000))));
         r
     };
-    assert_eq!(
-        send(&s, at([10, 0, 2, 100])).await.status(),
-        StatusCode::NOT_FOUND
-    );
-    let r = send(&s, at([127, 0, 0, 1])).await;
+    for ip in [[10, 0, 2, 100], [127, 0, 0, 1]] {
+        let r = app.clone().oneshot(at(ip)).await.unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+    let _ = app
+        .clone()
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let r = metrics.oneshot(at([127, 0, 0, 1])).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
     let text = String::from_utf8(b.to_vec()).unwrap();
-    assert!(text.contains("blossom2_bytes_used 0"));
+    assert!(text.contains("blossom2_bytes_used 0"), "{text}");
+    assert!(
+        text.contains("blossom2_ready{part=\"register\"} 1"),
+        "{text}"
+    );
+    assert!(text.contains("blossom2_ready{part=\"data\"} 1"), "{text}");
+    assert!(text.contains("blossom2_build_info{version="), "{text}");
+    // The two refused /metrics and /health.
+    assert!(
+        text.contains("blossom2_request_seconds_count 3\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("blossom2_request_seconds_bucket{le=\"+Inf\"} 3\n"),
+        "{text}"
+    );
     assert!(text.ends_with("# EOF\n"));
 }
 

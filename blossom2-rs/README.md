@@ -54,8 +54,15 @@ docker exec blossom2 blossom2-rs blocked
   authorities): `blossom2-rs quarantine <sha256> --reason "…"` (retype the hash, or
   `--yes`).
 - **Who put a file, or what a key put**: `blossom2-rs register <sha256 or key>`.
-- **Metrics** (OpenMetrics, from the machine only, 404 from outside): `GET /metrics` on
-  the loopback or a Unix socket, or `blossom2-rs metrics`.
+- **Metrics** (OpenMetrics, `GET /metrics`): only on the endpoints of
+  `BLOSSOM2_METRICS_LISTEN` (same syntax as `BLOSSOM2_LISTEN`; empty, the default: no
+  metrics), never on those of `BLOSSOM2_LISTEN` (404). `blossom2-rs metrics` reads them.
+  Space (`blossom2_bytes_used`, `blossom2_bytes_max`, `blossom2_blobs`), host lists
+  (`blossom2_blocked_keys`, `blossom2_quarantined`), counters (`blossom2_uploads_total`,
+  `blossom2_uploaded_bytes_total`, `blossom2_downloads_total`, `blossom2_deletions_total`,
+  `blossom2_refusals_total{reason}`), request duration (`blossom2_request_seconds`,
+  histogram), state (`blossom2_ready{part="register"|"data"}`: 1 when it works),
+  `blossom2_build_info{version,commit}`.
 - **Where it listens** (the administrator chooses, syntax of b2-listen, comma-separated):
   `BLOSSOM2_LISTEN`, e.g. `[2001:db8::1]:8000`, `192.0.2.1:8000`, `host:8000`, `:8000`
   (every interface, IPv6 first), `iface:eth0:8000`, `unix:/data/blossom2.sock?mode=660`.
@@ -101,5 +108,5 @@ BLOSSOM2_PUBLIC_URL=https://blossom.example.org ./target/release/blossom2-rs
 
 `cargo test`: the test vectors of the specification (v1 to v14): deposit recorded with its
 address, proof of work, `x` tag, authorisation refused, black list, list and delete by the
-depositor only, two depositors, quarantine, full, routes not offered, metrics from the
-machine only, register kept after a restart, client address.
+depositor only, two depositors, quarantine, full, routes not offered, metrics on their own
+endpoints only, register kept after a restart, client address.

@@ -25,6 +25,8 @@ RUN set -e; \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+# The source commit, in the metrics (blossom2_build_info).
+ARG SOURCE_COMMIT
 RUN xcargo build --release --locked \
     && cp "target/$(cat /target-arch)-unknown-linux-gnu/release/blossom2-rs" /blossom2-rs \
     && mkdir /data
@@ -33,8 +35,10 @@ FROM debian:bookworm-slim
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /blossom2-rs /usr/local/bin/blossom2-rs
 COPY --from=build --chown=10001:10001 /data /data
-# The account blossom (uid 10001), without a RUN: the image's files are only copied.
-USER 10001:10001
+# The account blossom (uid 10001), without a RUN: the image's files are only copied. The
+# image starts as root; the server (and each command) gives /data to that account, then
+# runs as it (RUN_AS).
+ENV RUN_AS=10001:10001
 # Every interface of the container, IPv6 first; the machine chooses what it publishes.
 ENV BLOSSOM2_LISTEN=:8000 BLOSSOM2_DATA=/data HOME=/data
 EXPOSE 8000

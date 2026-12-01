@@ -37,6 +37,8 @@ COPY ./build.rs ./build.rs
 # build auditable release using locked deps; forget the placeholder's build first
 # (cargo clean -p does not depend on where cargo puts its intermediate files)
 RUN xcargo clean --release -p nostr-rs-relay
+# The source commit, in the metrics (nostr_relay_build_info).
+ARG SOURCE_COMMIT
 RUN xcargo auditable build --release --locked
 # What the last stage copies: the program and its empty data folder.
 RUN mkdir -p /app/db \
@@ -50,14 +52,16 @@ ARG APP_DATA=/usr/src/app/db
 # Certificates and time zones do not depend on the architecture.
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
-# User 1000, as before (the account appuser): the data of an existing relay stay its own.
+# The relay runs as uid 1000, as before (the account appuser): the data of an existing
+# relay stay its own. The image starts as root; the relay gives its data folder to that
+# account, then runs as it (RUN_AS).
 COPY --from=builder --chown=1000:1000 /app ${APP}
 
 EXPOSE 8080
 
 ENV TZ=Etc/UTC
 
-USER 1000:1000
+ENV RUN_AS=1000:1000
 WORKDIR ${APP}
 
 ENV RUST_LOG=info,nostr_rs_relay=info

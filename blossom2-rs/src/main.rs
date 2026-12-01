@@ -9,7 +9,7 @@
 //! - a durable register of the deposits (blob, key, time, IP address), a black list of
 //!   keys and a quarantine ([`register`]);
 //! - a depositor lists and deletes its own blobs (BUD-12), with its key only;
-//! - metrics for the machine itself (`/metrics`).
+//! - metrics on their own endpoints, off unless the host chooses them (`/metrics`).
 //!
 //! The files are encrypted by the B2 nodes; the server never sees their content.
 //! All the thresholds are settings (`BLOSSOM2_*`).
@@ -20,6 +20,7 @@ mod listen;
 mod metrics;
 mod register;
 mod rules;
+mod run_as;
 mod serve;
 mod store;
 
@@ -57,6 +58,10 @@ struct Args {
         default_value = "[::1]:8000, 127.0.0.1:8000"
     )]
     listen: String,
+    /// Where the server gives its metrics (`GET /metrics`), same syntax as `--listen`.
+    /// Empty: no metrics. Never on the endpoints of `--listen`.
+    #[arg(long, env = "BLOSSOM2_METRICS_LISTEN", default_value = "")]
+    metrics_listen: String,
     /// Public address of the server (https://…), in the addresses it gives.
     #[arg(long, env = "BLOSSOM2_PUBLIC_URL")]
     public_url: Option<String>,
@@ -211,25 +216,27 @@ fn client_ip(g: &Guard, peer: Option<IpAddr>, headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// The rules of B2, before blossom-rs.
+/// Every request: its duration goes to the metrics.
 async fn guard(State(g): State<Guard>, req: Request, next: Next) -> Response {
+    let start = std::time::Instant::now();
+    let metrics = g.metrics.clone();
+    let r = rules(g, req, next).await;
+    metrics.request(start.elapsed());
+    r
+}
+
+/// The rules of B2, before blossom-rs.
+async fn rules(g: Guard, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip());
-    if path == "/metrics" {
-        // For the machine itself only: the HTTPS front reaches the server from another
-        // address.
-        if peer.is_some_and(|ip| ip.is_loopback()) {
-            return metrics_text(&g).into_response();
-        }
-        return refuse(&g, StatusCode::NOT_FOUND, "not offered by this server");
-    }
     // Not offered: the server fetches nothing for a client, transforms nothing (the
-    // files are encrypted), and its state is for the host (`/metrics`).
-    if matches!(path.as_str(), "/mirror" | "/media" | "/status") {
+    // files are encrypted), and its state is for the host (`/metrics`, on its own
+    // endpoints).
+    if matches!(path.as_str(), "/mirror" | "/media" | "/status" | "/metrics") {
         return refuse(&g, StatusCode::NOT_FOUND, "not offered by this server");
     }
     if let Some(key) = path.strip_prefix("/list/") {
@@ -421,14 +428,19 @@ fn list(g: &Guard, key: &str, headers: &HeaderMap) -> Response {
     axum::Json(blobs).into_response()
 }
 
-fn metrics_text(g: &Guard) -> Response {
+async fn metrics_text(State(g): State<Guard>) -> Response {
     let (blocked, quarantined) = g.register.counts();
+    let ready = metrics::Ready {
+        register: g.register.answers(),
+        data: g.files.writable(),
+    };
     let text = g.metrics.render(
         g.files.used(),
         g.rules.max_total,
         g.files.count(),
         blocked,
         quarantined,
+        &ready,
     );
     (
         [(
@@ -440,14 +452,15 @@ fn metrics_text(g: &Guard) -> Response {
         .into_response()
 }
 
-fn app(
+/// The server, and its metrics (`GET /metrics`) for their own endpoints.
+fn apps(
     rules: Rules,
     files: Files,
     records: Records,
     register: Register,
     public_url: &str,
     trusted: Option<Vec<IpAddr>>,
-) -> axum::Router {
+) -> (axum::Router, axum::Router) {
     let server = blossom_rs::BlobServer::builder(files.clone(), public_url)
         .database(records.clone())
         .require_auth()
@@ -463,9 +476,15 @@ fn app(
         public_url: public_url.to_string(),
         trusted,
     };
-    server
-        .router()
-        .layer(axum::middleware::from_fn_with_state(g, guard))
+    let metrics = axum::Router::new()
+        .route("/metrics", axum::routing::get(metrics_text))
+        .with_state(g.clone());
+    (
+        server
+            .router()
+            .layer(axum::middleware::from_fn_with_state(g, guard)),
+        metrics,
+    )
 }
 
 /// `*`: any address; else the list.
@@ -575,11 +594,16 @@ fn command(a: &Args, cmd: &Cmd) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Cmd::Check => {
-            if !check::run(&serve::listen_text(a)) {
+            if !check::run(&serve::listen_text(a), &a.metrics_listen) {
                 std::process::exit(1);
             }
         }
-        Cmd::Metrics => print!("{}", check::get(&serve::listen_text(a), "/metrics")?),
+        Cmd::Metrics => {
+            if a.metrics_listen.trim().is_empty() {
+                return Err("no metrics: BLOSSOM2_METRICS_LISTEN is not set".into());
+            }
+            print!("{}", check::get(&a.metrics_listen, "/metrics")?);
+        }
         Cmd::Listen { endpoints } => serve::set_listen(a, endpoints)?,
     }
     Ok(())
@@ -593,6 +617,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let a = Args::parse();
+    // Started as root in a container: the folder of the files goes to the account of the
+    // image, and the server (or the command) runs as that account.
+    run_as::drop_root(std::path::Path::new(&a.data))?;
     if let Some(cmd) = &a.cmd {
         return command(&a, cmd);
     }
@@ -643,8 +670,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         a.keep_days,
         a.register_days
     );
-    let app = app(rules, files, records, register, &public_url, trusted);
-    serve::run(&a, app).await
+    let (app, metrics) = apps(rules, files, records, register, &public_url, trusted);
+    serve::run(&a, app, metrics).await
 }
 
 #[cfg(test)]

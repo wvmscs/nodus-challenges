@@ -243,6 +243,13 @@ impl Register {
         Ok(())
     }
 
+    /// The register answers (the metrics).
+    pub fn answers(&self) -> bool {
+        self.lock()
+            .query_row("SELECT COUNT(*) FROM blocked", [], |r| r.get::<_, i64>(0))
+            .is_ok()
+    }
+
     /// Counts for the metrics: blocked keys, blobs in quarantine.
     pub fn counts(&self) -> (u64, u64) {
         let db = self.lock();

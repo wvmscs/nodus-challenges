@@ -23,6 +23,8 @@
 #                            BLOSSOM2_PUBLISH=none: the front uses $BLOSSOM2_DATA/blossom2.sock).
 #                            Later, without a restart:
 #                            docker exec blossom2 blossom2-rs listen <endpoints>
+#   BLOSSOM2_METRICS_LISTEN  where the server gives its metrics in the container
+#                            (default: empty, no metrics; e.g. "unix:/data/metrics.sock")
 #   BLOSSOM2_DATA            folder of the files and the register (default ~/.blossom2/data)
 #   BLOSSOM2_MAX_TOTAL_GB    all the files, at most (default 50)
 #   BLOSSOM2_MAX_FILE_MIB    one file, at most (default 32)
@@ -87,6 +89,7 @@ start() {
         $(publish_args "$1") \
         -v "$DATA:/data" \
         -e BLOSSOM2_LISTEN="${BLOSSOM2_LISTEN:-:8000}" \
+        -e BLOSSOM2_METRICS_LISTEN="${BLOSSOM2_METRICS_LISTEN:-}" \
         -e BLOSSOM2_PUBLIC_URL="$BLOSSOM2_PUBLIC_URL" \
         -e BLOSSOM2_MAX_TOTAL_GB="${BLOSSOM2_MAX_TOTAL_GB:-50}" \
         -e BLOSSOM2_MAX_FILE_MIB="${BLOSSOM2_MAX_FILE_MIB:-32}" \
