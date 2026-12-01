@@ -152,6 +152,16 @@ settings.
 Under load, the relay refuses events with `rate-limited:` instead of
 making clients wait: see [Event admission under load](docs/event-admission.md).
 
+Keys in `config.toml` (`info.pubkey`, `pubkey_whitelist`, `nip29.creators`)
+may be written as `npub` or hex. To make a key pair:
+
+```console
+$ nostr-rs-relay key generate                # nsec, npub, and both in hex
+$ nostr-rs-relay key show npub1...           # a public key as npub and hex
+```
+
+With Docker: `docker compose run --rm nostr_relay ./nostr-rs-relay key generate`.
+
 ## Reverse Proxy Configuration
 
 For examples of putting the relay behind a reverse proxy (for TLS

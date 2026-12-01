@@ -1,8 +1,9 @@
 //! Server process
 use clap::Parser;
 use console_subscriber::ConsoleLayer;
-use nostr_rs_relay::cli::CLIArgs;
+use nostr_rs_relay::cli::{CLIArgs, Cmd, KeyCmd};
 use nostr_rs_relay::config;
+use nostr_rs_relay::keys;
 use nostr_rs_relay::server::start_server;
 use std::fs;
 use std::path::Path;
@@ -23,6 +24,11 @@ static GLOBAL: Jemalloc = Jemalloc;
 /// Start running a Nostr relay server.
 fn main() {
     let args = CLIArgs::parse();
+
+    // Commands for the administrator: they need no configuration.
+    if let Some(Cmd::Key { cmd }) = &args.cmd {
+        process::exit(key_command(cmd));
+    }
 
     // get config file name from args
     let config_file_arg = args.config;
@@ -106,4 +112,29 @@ fn main() {
     });
     // block on nostr thread to finish.
     handle.join().unwrap();
+}
+
+/// `key generate`, `key show`: prints the keys; 0 on success.
+fn key_command(cmd: &KeyCmd) -> i32 {
+    match cmd {
+        KeyCmd::Generate => {
+            let k = keys::generate();
+            println!("nsec        {}", k.nsec);
+            println!("npub        {}", k.npub);
+            println!("secret hex  {}", k.secret_hex);
+            println!("public hex  {}", k.public_hex);
+            0
+        }
+        KeyCmd::Show { key } => match keys::public_to_hex(key) {
+            Ok(hex) => {
+                println!("npub        {}", keys::npub_of_hex(&hex));
+                println!("public hex  {hex}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
+    }
 }

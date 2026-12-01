@@ -10,7 +10,8 @@ name = "nostr-rs-relay"
 # Description
 description = "A newly created nostr-rs-relay.\n\nCustomize this with your own info."
 
-# Administrative contact pubkey (32-byte hex, not npub)
+# Administrative contact pubkey (npub or 32-byte hex). Shown in NIP-11.
+# New keys: `nostr-rs-relay key generate`.
 #pubkey = "0c2d168a4ae8ca58c9f1ab237b5df682599c6c7ab74307ea8b05684b60405d41"
 
 # Administrative contact URI
@@ -244,9 +245,9 @@ limit_scrapers = false
 #default_limit = 500
 
 [authorization]
-# Pubkey addresses in this array are whitelisted for event publishing.
-# Only valid events by these authors will be accepted, if the variable
-# is set.
+# Pubkey addresses (npub or hex) in this array are whitelisted for event
+# publishing. Only valid events by these authors will be accepted, if the
+# variable is set.
 #pubkey_whitelist = [
 #  "35d26e4690cbe1a898af61cc3515661eb5fa763b57bd0b42e45099c8b32fd50f",
 #  "887645fef0ce0c3c1218d2f5d8e6132a19304cdc57cd20281d082f38cfea0072",
@@ -359,7 +360,8 @@ limit_scrapers = false
 # Only these event kinds (20420 = B2 packets, 20000 = geohash chat).
 #kinds = [20420, 20000]
 
-# Only authors whose hex pubkey starts with one of these prefixes.
+# Only authors whose hex pubkey starts with one of these prefixes (a whole
+# npub is accepted too).
 #authors = ["deadbeef"]
 
 # Only events carrying a `g` (geohash) tag starting with one of these prefixes,
@@ -371,15 +373,17 @@ limit_scrapers = false
 # The relay checks every event that carries an `h` tag, filters what each
 # connection may read, and publishes each group's state (39000 to 39003)
 # signed with its own key. That key is read from the environment variable
-# NIP29_RELAY_SECRET (64 hex characters), never from this file.
+# NIP29_RELAY_SECRET (nsec or 64 hex characters), never from this file.
+# Without it, the relay makes the key at its first start and keeps it in
+# nip29.key in the data folder.
 # Private groups are only readable by members: set
 # `authorization.nip42_auth = true` and `info.relay_url`.
 
 # Turn NIP-29 groups on.
 #enabled = false
 
-# Only these keys (hex) may create groups. Absent or empty: anyone may.
-#creators = ["<hex pubkey>"]
+# Only these keys (npub or hex) may create groups. Absent or empty: anyone may.
+#creators = ["<npub or hex pubkey>"]
 
 # Events of a group older than this many seconds are refused.
 #max_age_seconds = 3600
