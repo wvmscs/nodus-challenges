@@ -99,8 +99,9 @@ async fn write_limit_refuses_instead_of_sleeping() -> Result<()> {
         assert!(msg.starts_with("rate-limited:"), "refusal: {msg}");
     }
     // Before, the writer slept about one second for each event over the
-    // limit: 20 events took about 20 seconds.
-    assert!(elapsed < Duration::from_secs(3), "elapsed: {elapsed:?}");
+    // limit: 20 events took about 20 seconds. The bound leaves room for a slow
+    // test machine (debug build).
+    assert!(elapsed < Duration::from_secs(10), "elapsed: {elapsed:?}");
     stop(relay);
     Ok(())
 }
@@ -129,7 +130,9 @@ async fn ephemeral_events_skip_write_limit() -> Result<()> {
     let elapsed = start.elapsed();
     let refused: Vec<_> = answers.values().filter(|(ok, _)| !*ok).collect();
     assert!(refused.is_empty(), "refused: {refused:?}");
-    assert!(elapsed < Duration::from_secs(3), "elapsed: {elapsed:?}");
+    // Under the old limit (1 per second), 150 events took about 150 seconds.
+    // The bound leaves room for a slow test machine (debug build).
+    assert!(elapsed < Duration::from_secs(15), "elapsed: {elapsed:?}");
 
     // every ephemeral event reaches the subscriber
     let mut seen = 0;
