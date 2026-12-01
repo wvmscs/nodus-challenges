@@ -19,4 +19,5 @@ pub mod subscription;
 pub mod utils;
 // Public API for creating relays programmatically
 pub mod payment;
+pub mod run_as;
 pub mod server;

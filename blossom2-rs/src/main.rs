@@ -20,6 +20,7 @@ mod listen;
 mod metrics;
 mod register;
 mod rules;
+mod run_as;
 mod serve;
 mod store;
 
@@ -616,6 +617,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let a = Args::parse();
+    // Started as root in a container: the folder of the files goes to the account of the
+    // image, and the server (or the command) runs as that account.
+    run_as::drop_root(std::path::Path::new(&a.data))?;
     if let Some(cmd) = &a.cmd {
         return command(&a, cmd);
     }
