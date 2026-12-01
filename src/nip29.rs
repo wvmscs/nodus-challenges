@@ -11,7 +11,8 @@
 //! event deleted with 9005 is hidden in the database, like a NIP-09 deletion.
 //!
 //! The relay secret key is read from the environment (`NIP29_RELAY_SECRET`,
-//! 64 hex characters), never from the configuration file.
+//! `nsec` or 64 hex characters); without it, from `nip29.key` in the data
+//! folder, made at the first start. Never from the configuration file.
 //!
 //! Roles: `admin` may do every moderation action; `moderator` may add and
 //! remove plain members, delete events and create invite codes.
@@ -535,7 +536,7 @@ impl Signer {
     pub fn from_hex(secret: &str) -> Result<Self, String> {
         let secp = Secp256k1::new();
         let keypair = KeyPair::from_seckey_str(&secp, secret.trim())
-            .map_err(|_| format!("{SECRET_ENV} is not a valid secret key (64 hex)"))?;
+            .map_err(|_| "the NIP-29 relay key is not a valid secret key".to_string())?;
         let pubkey = XOnlyPublicKey::from_keypair(&keypair).to_string();
         Ok(Signer {
             keypair,
@@ -602,13 +603,31 @@ pub fn relay_pubkey() -> Option<String> {
     SIGNER.get().map(|s| s.pubkey.clone())
 }
 
-/// Starts NIP-29 if enabled: reads the relay key from the environment.
-pub fn init(cfg: &Nip29Config, nip42_auth: bool) -> Result<(), String> {
+/// File of the relay key in the data folder, when the environment does not give it.
+pub const SECRET_FILE: &str = "nip29.key";
+
+/// Starts NIP-29 if enabled. The relay key comes from the environment (`nsec` or hex);
+/// without it, from `nip29.key` in the data folder, made at the first start.
+pub fn init(cfg: &Nip29Config, nip42_auth: bool, data_dir: &str) -> Result<(), String> {
     if !cfg.enabled {
         return Ok(());
     }
-    let secret = std::env::var(SECRET_ENV)
-        .map_err(|_| format!("NIP-29 is enabled but {SECRET_ENV} is not set"))?;
+    let secret = match std::env::var(SECRET_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(s) => crate::keys::secret_to_hex(&s).map_err(|e| format!("{SECRET_ENV}: {e}"))?,
+        None => {
+            let path = std::path::Path::new(data_dir).join(SECRET_FILE);
+            let (s, made) = crate::keys::load_or_create_secret(&path)?;
+            if made {
+                info!("nip29: new relay key written to {}", path.display());
+            } else {
+                info!("nip29: relay key read from {}", path.display());
+            }
+            s
+        }
+    };
     let signer = Signer::from_hex(&secret)?;
     let state = State::new(signer.pubkey(), cfg);
     if !nip42_auth {

@@ -18,14 +18,16 @@ nip42_auth = true   # needed to read private groups
 enabled = true
 ```
 
-and, in the relay's environment (never in `config.toml`):
+The relay key signs the group state; its public key appears in NIP-11 as
+`self`. It comes from the relay's environment (never from `config.toml`):
 
 ```sh
-NIP29_RELAY_SECRET=<64 hex characters>
+NIP29_RELAY_SECRET=<nsec or 64 hex characters>
 ```
 
-The relay refuses to start if NIP-29 is on and this variable is missing or
-wrong. Its public key appears in NIP-11 as `self` and signs the group state.
+Without this variable, the relay makes the key at its first start and keeps it
+in `nip29.key` (mode 0600) in its data folder; it reads it again at each start.
+The relay refuses to start if the key is wrong.
 
 ## What the relay does
 

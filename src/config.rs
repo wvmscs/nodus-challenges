@@ -232,7 +232,7 @@ pub struct Observation {
 
 /// NIP-29 relay-based groups. See `src/nip29.rs`
 /// and `docs/nip29.md`. The relay secret key comes from the environment
-/// (`NIP29_RELAY_SECRET`), never from this file.
+/// (`NIP29_RELAY_SECRET`), else from `nip29.key` in the data folder; never from this file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(unused)]
 pub struct Nip29 {
@@ -361,6 +361,10 @@ impl Settings {
         );
         // initialize durations for verified users
         settings.verified_users.init();
+        // Keys: `npub`/`nsec` or hex in the file, hex inside the relay.
+        settings
+            .normalize_keys()
+            .map_err(|e| ConfigError::Message(format!("configuration: {e}")))?;
 
         // Validate pay to relay settings
         if settings.pay_to_relay.enabled {
@@ -387,6 +391,48 @@ impl Settings {
         }
 
         Ok(settings)
+    }
+}
+
+impl Settings {
+    /// Reads every key of the file as `npub`/`nsec` or hex, and keeps it in hex.
+    pub fn normalize_keys(&mut self) -> Result<(), String> {
+        use crate::keys::{prefix_to_hex, public_to_hex, secret_to_hex};
+        if let Some(k) = &self.info.pubkey {
+            self.info.pubkey = Some(public_to_hex(k).map_err(|e| format!("info.pubkey: {e}"))?);
+        }
+        if let Some(list) = &self.authorization.pubkey_whitelist {
+            let hex = list
+                .iter()
+                .map(|k| public_to_hex(k))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("authorization.pubkey_whitelist: {e}"))?;
+            self.authorization.pubkey_whitelist = Some(hex);
+        }
+        if let Some(list) = &self.nip29.creators {
+            let hex = list
+                .iter()
+                .map(|k| public_to_hex(k))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("nip29.creators: {e}"))?;
+            self.nip29.creators = Some(hex);
+        }
+        if let Some(list) = &self.observation.authors {
+            let hex = list
+                .iter()
+                .map(|k| prefix_to_hex(k))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("observation.authors: {e}"))?;
+            self.observation.authors = Some(hex);
+        }
+        if let Some(k) = &self.pay_to_relay.secret_key {
+            // The placeholder of the example stays as it is: it is only read when enabled.
+            if k != "<nostr nsec>" {
+                self.pay_to_relay.secret_key =
+                    Some(secret_to_hex(k).map_err(|e| format!("pay_to_relay.secret_key: {e}"))?);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -545,5 +591,26 @@ mod tests {
         assert_eq!(e[0], net("::1", 7000));
         n.listen = Some("host:port".into());
         assert!(n.endpoints().is_err());
+    }
+
+    #[test]
+    fn keys_of_the_file_may_be_npub_or_hex() {
+        let hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+        let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        let mut s = Settings::default();
+        s.info.pubkey = Some(npub.into());
+        s.authorization.pubkey_whitelist = Some(vec![npub.into(), hex.to_uppercase()]);
+        s.nip29.creators = Some(vec![npub.into()]);
+        s.observation.authors = Some(vec![npub.into(), "3BF0".into()]);
+        s.normalize_keys().unwrap();
+        assert_eq!(s.info.pubkey.as_deref(), Some(hex));
+        assert_eq!(
+            s.authorization.pubkey_whitelist,
+            Some(vec![hex.into(), hex.into()])
+        );
+        assert_eq!(s.nip29.creators, Some(vec![hex.to_string()]));
+        assert_eq!(s.observation.authors, Some(vec![hex.into(), "3bf0".into()]));
+        s.info.pubkey = Some("npub1wrong".into());
+        assert!(s.normalize_keys().is_err());
     }
 }

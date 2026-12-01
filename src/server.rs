@@ -801,8 +801,12 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         error!("listening: {}", e);
         Error::CustomError(e)
     })?;
-    // NIP-29 groups: the relay key comes from the environment.
-    if let Err(e) = crate::nip29::init(&settings.nip29, settings.authorization.nip42_auth) {
+    // NIP-29 groups: the relay key comes from the environment, else from the data folder.
+    if let Err(e) = crate::nip29::init(
+        &settings.nip29,
+        settings.authorization.nip42_auth,
+        &settings.database.data_directory,
+    ) {
         error!("{}", e);
         return Err(Error::CustomError(e));
     }
