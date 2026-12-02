@@ -250,6 +250,14 @@ pub struct Nip29 {
     /// After a group moved from another relay is created here, its old
     /// events are accepted during this many seconds. 0 refuses moves.
     pub import_window_seconds: u64,
+    /// A deleted group (9008) is kept this many days, so that the operator can save it,
+    /// then erased. Meanwhile it takes no new event. 0 erases it at once.
+    pub delete_after_days: u64,
+    /// Days without any admin of a group: the relay then calls the admins. 0 turns the
+    /// calls off.
+    pub presence_days: u64,
+    /// Calls, one every `presence_days`, before the relay deletes a group without admins.
+    pub presence_calls: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -576,6 +584,9 @@ impl Default for Settings {
                 creators: None,
                 max_age_seconds: 3600,
                 import_window_seconds: 600,
+                delete_after_days: 10,
+                presence_days: 10,
+                presence_calls: 3,
             },
             config_file: None,
         }

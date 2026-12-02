@@ -47,6 +47,11 @@ pub const KIND_DELETE_GROUP: u64 = 9008;
 pub const KIND_CREATE_INVITE: u64 = 9009;
 pub const KIND_JOIN: u64 = 9021;
 pub const KIND_LEAVE: u64 = 9022;
+/// An admin of a group says that it is present (sent by its node now and then).
+pub const KIND_ADMIN_PRESENCE: u64 = 9903;
+/// The relay calls the admins of a group that has had no admin for a while, or says
+/// that it deleted the group (tag `closed`). Only the relay signs it.
+pub const KIND_PRESENCE_CALL: u64 = 9904;
 pub const KIND_GROUP_METADATA: u64 = 39000;
 pub const KIND_GROUP_ADMINS: u64 = 39001;
 pub const KIND_GROUP_MEMBERS: u64 = 39002;
@@ -101,12 +106,54 @@ pub struct Group {
     /// While importing a group moved from another relay, late events are
     /// accepted until this time.
     import_until: Option<u64>,
+    /// The group this one is a channel of (tag `parent` of its creation).
+    pub parent: Option<String>,
+    /// When the group was deleted (9008). It takes no new event, and is erased
+    /// `delete_after_days` later.
+    pub deleted_at: Option<u64>,
+    /// When an admin was last present (s).
+    pub admin_seen: u64,
+    /// Calls to the admins since then, and when the last one was made.
+    pub calls: u32,
+    pub last_call: u64,
 }
 
 impl Group {
     fn is_member(&self, pk: &str) -> bool {
         self.members.contains(pk) || self.admins.contains_key(pk)
     }
+
+    fn is_admin(&self, pk: &str) -> bool {
+        self.admins
+            .get(pk)
+            .is_some_and(|roles| roles.iter().any(|r| r == "admin"))
+    }
+
+    /// The admins (role `admin`) left once `gone` lose the role.
+    fn admins_left(&self, gone: &[&str]) -> usize {
+        self.admins
+            .iter()
+            .filter(|(pk, roles)| {
+                roles.iter().any(|r| r == "admin") && !gone.contains(&pk.as_str())
+            })
+            .count()
+    }
+}
+
+/// What the relay does for a group that has no admin present.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Absence {
+    /// Call the admins: the call number, and the admins.
+    Call {
+        group: String,
+        call: u32,
+        admins: Vec<String>,
+    },
+    /// No answer to the last call: delete the group and its channels.
+    Close {
+        group: String,
+        channels: Vec<String>,
+    },
 }
 
 /// What the relay must do once an accepted event is stored.
@@ -130,6 +177,11 @@ pub struct State {
     creators: Option<HashSet<String>>,
     max_age: u64,
     import_window: u64,
+    /// Seconds a deleted group is kept.
+    delete_after: u64,
+    /// Seconds without an admin before a call (0: no calls).
+    presence: u64,
+    presence_calls: u32,
 }
 
 fn tag_value<'a>(ev: &'a Event, name: &str) -> Option<&'a str> {
@@ -173,17 +225,26 @@ pub fn group_of(ev: &Event) -> Option<&str> {
 impl State {
     #[must_use]
     pub fn new(relay_pk: &str, cfg: &Nip29Config) -> Self {
-        State {
+        let mut s = State {
             relay_pk: relay_pk.to_owned(),
-            groups: HashMap::new(),
-            creators: cfg
-                .creators
-                .as_ref()
-                .filter(|c| !c.is_empty())
-                .map(|c| c.iter().cloned().collect()),
-            max_age: cfg.max_age_seconds,
-            import_window: cfg.import_window_seconds,
-        }
+            ..State::default()
+        };
+        s.configure(cfg);
+        s
+    }
+
+    /// Takes the settings of the configuration file (at start and on SIGHUP).
+    pub fn configure(&mut self, cfg: &Nip29Config) {
+        self.creators = cfg
+            .creators
+            .as_ref()
+            .filter(|c| !c.is_empty())
+            .map(|c| c.iter().cloned().collect());
+        self.max_age = cfg.max_age_seconds;
+        self.import_window = cfg.import_window_seconds;
+        self.delete_after = cfg.delete_after_days.saturating_mul(86_400);
+        self.presence = cfg.presence_days.saturating_mul(86_400);
+        self.presence_calls = cfg.presence_calls;
     }
 
     #[must_use]
@@ -248,8 +309,28 @@ impl State {
         let Some(g) = group else {
             return Err("invalid: unknown group".into());
         };
+        if g.deleted_at.is_some() {
+            return Err("blocked: this group is deleted".into());
+        }
         let power = self.power(g, &ev.pubkey);
+        // A group keeps at least one admin: the last admin deletes the group instead
+        // (not checked on the replay of events stored before this rule).
+        let keep_admin = now.is_some();
         match ev.kind {
+            KIND_PRESENCE_CALL => {
+                if ev.pubkey == self.relay_pk {
+                    Ok(())
+                } else {
+                    Err("restricted: only the relay calls the admins".into())
+                }
+            }
+            KIND_ADMIN_PRESENCE => {
+                if power >= Power::Admin {
+                    Ok(())
+                } else {
+                    Err("restricted: admins only".into())
+                }
+            }
             KIND_JOIN => {
                 if g.is_member(&ev.pubkey) {
                     return Err("duplicate: already a member".into());
@@ -260,10 +341,15 @@ impl State {
                 Ok(())
             }
             KIND_LEAVE => {
-                if g.is_member(&ev.pubkey) {
-                    Ok(())
-                } else {
+                if !g.is_member(&ev.pubkey) {
                     Err("invalid: not a member".into())
+                } else if keep_admin
+                    && g.is_admin(&ev.pubkey)
+                    && g.admins_left(&[ev.pubkey.as_str()]) == 0
+                {
+                    Err("restricted: the last admin cannot leave: name another admin, or delete the group".into())
+                } else {
+                    Ok(())
                 }
             }
             KIND_PUT_USER => {
@@ -271,7 +357,19 @@ impl State {
                     .tags
                     .iter()
                     .any(|t| t.len() >= 3 && t[0] == "p" && !t[2].is_empty());
-                let need = if gives_roles {
+                // An addition sets the roles: an admin added without the role `admin`
+                // loses it.
+                let stripped: Vec<&str> = ev
+                    .tags
+                    .iter()
+                    .filter(|t| t.len() >= 2 && t[0] == "p" && g.is_admin(&t[1]))
+                    .filter(|t| !t[2..].iter().any(|r| r == "admin"))
+                    .map(|t| t[1].as_str())
+                    .collect();
+                if keep_admin && !stripped.is_empty() && g.admins_left(&stripped) == 0 {
+                    return Err("restricted: a group keeps at least one admin".into());
+                }
+                let need = if gives_roles || !stripped.is_empty() {
                     Power::Admin
                 } else {
                     Power::Moderator
@@ -283,6 +381,13 @@ impl State {
                 }
             }
             KIND_REMOVE_USER => {
+                let removed: Vec<&str> = tag_values(ev, "p").collect();
+                if keep_admin
+                    && removed.iter().any(|p| g.is_admin(p))
+                    && g.admins_left(&removed) == 0
+                {
+                    return Err("restricted: a group keeps at least one admin".into());
+                }
                 let removes_admin = tag_values(ev, "p").any(|p| g.admins.contains_key(p));
                 let need = if removes_admin {
                     Power::Admin
@@ -338,6 +443,8 @@ impl State {
             let mut g = Group {
                 id: gid.clone(),
                 name: tag_value(ev, "name").unwrap_or(&gid).to_owned(),
+                parent: tag_value(ev, "parent").map(str::to_owned),
+                admin_seen: now.unwrap_or(ev.created_at),
                 ..Group::default()
             };
             set_flags(&mut g, ev);
@@ -354,8 +461,15 @@ impl State {
             return out;
         }
         if ev.kind == KIND_DELETE_GROUP {
-            self.groups.remove(&gid);
-            out.deleted_group = Some(gid);
+            // Kept for the operator, then erased by `due_erasures`.
+            if let Some(g) = self.groups.get_mut(&gid) {
+                g.deleted_at = Some(ev.created_at);
+                info!("nip29: group {} deleted", gid);
+            }
+            if self.delete_after == 0 {
+                self.groups.remove(&gid);
+                out.deleted_group = Some(gid);
+            }
             return out;
         }
         let relay_pk = self.relay_pk.clone();
@@ -368,7 +482,9 @@ impl State {
                     g.members.insert(t[1].clone());
                     let roles: Vec<String> =
                         t[2..].iter().filter(|r| !r.is_empty()).cloned().collect();
-                    if !roles.is_empty() {
+                    if roles.is_empty() {
+                        g.admins.remove(&t[1]);
+                    } else {
                         g.admins.insert(t[1].clone(), roles);
                     }
                 }
@@ -424,6 +540,7 @@ impl State {
                 g.admins.remove(&ev.pubkey);
                 out.republish = Some(gid);
             }
+            KIND_ADMIN_PRESENCE | KIND_PRESENCE_CALL => {}
             _ => {
                 g.recent.push_back(ev.id.clone());
                 if g.recent.len() > RECENT {
@@ -432,6 +549,86 @@ impl State {
             }
         }
         out
+    }
+
+    /// An admin is present (signed in, or wrote in a group): the calls of its groups
+    /// stop.
+    pub fn admin_present(&mut self, pk: &str, now: u64) {
+        for g in self.groups.values_mut() {
+            if g.deleted_at.is_none() && g.is_admin(pk) {
+                g.admin_seen = g.admin_seen.max(now);
+                g.calls = 0;
+            }
+        }
+    }
+
+    /// The groups without an admin present for too long: a call, or the deletion
+    /// after the last call. Notes the calls as made.
+    pub fn absences(&mut self, now: u64) -> Vec<Absence> {
+        if self.presence == 0 {
+            return vec![];
+        }
+        let mut out = vec![];
+        for g in self.groups.values_mut() {
+            if g.deleted_at.is_some() || g.parent.is_some() {
+                continue;
+            }
+            let since = if g.calls == 0 {
+                g.admin_seen
+            } else {
+                g.last_call
+            };
+            if now < since.saturating_add(self.presence) {
+                continue;
+            }
+            if g.calls < self.presence_calls {
+                g.calls += 1;
+                g.last_call = now;
+                out.push(Absence::Call {
+                    group: g.id.clone(),
+                    call: g.calls,
+                    admins: g
+                        .admins
+                        .iter()
+                        .filter(|(_, r)| r.iter().any(|x| x == "admin"))
+                        .map(|(k, _)| k.clone())
+                        .collect(),
+                });
+            } else {
+                out.push(Absence::Close {
+                    group: g.id.clone(),
+                    channels: vec![],
+                });
+            }
+        }
+        for a in &mut out {
+            if let Absence::Close { group, channels } = a {
+                *channels = self
+                    .groups
+                    .values()
+                    .filter(|c| c.parent.as_deref() == Some(group) && c.deleted_at.is_none())
+                    .map(|c| c.id.clone())
+                    .collect();
+            }
+        }
+        out
+    }
+
+    /// The deleted groups whose time is over: removed from the state, to be erased.
+    pub fn due_erasures(&mut self, now: u64) -> Vec<String> {
+        let due: Vec<String> = self
+            .groups
+            .values()
+            .filter(|g| {
+                g.deleted_at
+                    .is_some_and(|t| t.saturating_add(self.delete_after) <= now)
+            })
+            .map(|g| g.id.clone())
+            .collect();
+        for gid in &due {
+            self.groups.remove(gid);
+        }
+        due
     }
 
     /// Decides whether a connection, authenticated (NIP-42) as `reader` or
@@ -599,6 +796,11 @@ impl Signer {
 
 static STATE: OnceLock<RwLock<State>> = OnceLock::new();
 static SIGNER: OnceLock<Signer> = OnceLock::new();
+/// The file where the relay keeps the presence of admins, in the data folder.
+static PRESENCE_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Name of the presence file in the data folder.
+pub const PRESENCE_NAME: &str = "nip29-presence.json";
 
 /// True when NIP-29 is enabled and started.
 pub fn active() -> bool {
@@ -637,6 +839,9 @@ pub fn init(cfg: &Nip29Config, nip42_auth: bool, data_dir: &str) -> Result<(), S
     };
     let signer = Signer::from_hex(&secret)?;
     let state = State::new(signer.pubkey(), cfg);
+    PRESENCE_FILE
+        .set(std::path::Path::new(data_dir).join(PRESENCE_NAME))
+        .ok();
     if !nip42_auth {
         warn!("nip29: NIP-42 authentication is off: nobody can read private groups");
     }
@@ -646,6 +851,82 @@ pub fn init(cfg: &Nip29Config, nip42_auth: bool, data_dir: &str) -> Result<(), S
     let lock = STATE.get_or_init(|| RwLock::new(State::default()));
     *lock.write().unwrap_or_else(|e| e.into_inner()) = state;
     Ok(())
+}
+
+/// Takes the NIP-29 settings of the configuration file again (SIGHUP), without a
+/// restart. `enabled` is read at start only.
+pub fn reload(cfg: &Nip29Config) {
+    if let Some(mut s) = state_write() {
+        s.configure(cfg);
+        info!(
+            "nip29: settings read again (deleted groups kept {} days, admins called after {} days, {} calls)",
+            cfg.delete_after_days, cfg.presence_days, cfg.presence_calls
+        );
+    }
+}
+
+/// A connection signed in (NIP-42) with this key: if it is an admin, it is present.
+pub fn signed_in(pk: &str) {
+    if let Some(mut s) = state_write() {
+        s.admin_present(pk, unix_time());
+    }
+}
+
+/// Saved presence of the admins of one group.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPresence {
+    seen: u64,
+    calls: u32,
+    last_call: u64,
+}
+
+/// Reads the presence of the admins after the replay. A group not in the file starts
+/// now: a relay that lost the file does not call at once.
+fn load_presence(s: &mut State, now: u64) {
+    let saved: HashMap<String, SavedPresence> = PRESENCE_FILE
+        .get()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    for g in s.groups.values_mut() {
+        match saved.get(&g.id) {
+            Some(p) => {
+                g.admin_seen = p.seen;
+                g.calls = p.calls;
+                g.last_call = p.last_call;
+            }
+            None => g.admin_seen = now,
+        }
+    }
+}
+
+fn save_presence(s: &State) {
+    let Some(path) = PRESENCE_FILE.get() else {
+        return;
+    };
+    let saved: HashMap<&str, SavedPresence> = s
+        .groups
+        .values()
+        .filter(|g| g.deleted_at.is_none())
+        .map(|g| {
+            (
+                g.id.as_str(),
+                SavedPresence {
+                    seen: g.admin_seen,
+                    calls: g.calls,
+                    last_call: g.last_call,
+                },
+            )
+        })
+        .collect();
+    let tmp = path.with_extension("tmp");
+    let write = serde_json::to_vec(&saved)
+        .map_err(|e| e.to_string())
+        .and_then(|b| std::fs::write(&tmp, b).map_err(|e| e.to_string()))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| e.to_string()));
+    if let Err(e) = write {
+        warn!("nip29: cannot save {}: {}", path.display(), e);
+    }
 }
 
 /// The number of groups the relay holds (0 when NIP-29 is off).
@@ -826,7 +1107,115 @@ pub async fn replay(repo: &Arc<dyn NostrRepo>) {
             applied,
             events.len()
         );
+        load_presence(&mut s, unix_time());
     }
+}
+
+/// How often the relay looks for absent admins and deleted groups to erase.
+const UPKEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Every hour: calls the admins of groups without an admin present, deletes the
+/// groups whose last call had no answer, erases the deleted groups whose time is over,
+/// and saves the presence of the admins.
+pub async fn upkeep(repo: Arc<dyn NostrRepo>, bcast_tx: tokio::sync::broadcast::Sender<Event>) {
+    let Some(signer) = SIGNER.get() else {
+        return;
+    };
+    let mut tick = tokio::time::interval(UPKEEP_EVERY);
+    loop {
+        tick.tick().await;
+        let now = unix_time();
+        let (absences, days, calls) = match state_write() {
+            Some(mut s) => (s.absences(now), s.presence / 86_400, s.presence_calls),
+            None => return,
+        };
+        for a in absences {
+            match a {
+                Absence::Call {
+                    group,
+                    call,
+                    admins,
+                } => {
+                    info!(
+                        "nip29: group {}: call {} of {} to its admins",
+                        group, call, calls
+                    );
+                    let mut tags = vec![
+                        vec!["h".to_owned(), group.clone()],
+                        vec!["call".to_owned(), call.to_string(), calls.to_string()],
+                        vec!["days".to_owned(), days.to_string()],
+                    ];
+                    tags.extend(admins.into_iter().map(|a| vec!["p".to_owned(), a]));
+                    publish(
+                        &repo,
+                        &bcast_tx,
+                        signer.sign(&group, KIND_PRESENCE_CALL, tags),
+                    )
+                    .await;
+                }
+                Absence::Close { group, channels } => {
+                    info!("nip29: group {}: no admin answered; deleted", group);
+                    let notice = signer.sign(
+                        &group,
+                        KIND_PRESENCE_CALL,
+                        vec![
+                            vec!["h".to_owned(), group.clone()],
+                            vec!["closed".to_owned()],
+                        ],
+                    );
+                    publish(&repo, &bcast_tx, notice).await;
+                    for gid in channels.iter().chain(std::iter::once(&group)) {
+                        let del = signer.sign(
+                            gid,
+                            KIND_DELETE_GROUP,
+                            vec![vec!["h".to_owned(), gid.clone()]],
+                        );
+                        publish(&repo, &bcast_tx, del.clone()).await;
+                        after_write(&del, &repo, &bcast_tx).await;
+                    }
+                }
+            }
+        }
+        let due = match state_write() {
+            Some(mut s) => s.due_erasures(now),
+            None => return,
+        };
+        for gid in due {
+            info!("nip29: group {} erased", gid);
+            erase(&repo, signer, &gid).await;
+        }
+        if let Some(s) = state_read() {
+            save_presence(&s);
+        }
+    }
+}
+
+/// Hides every event of a group and its state events.
+async fn erase(repo: &Arc<dyn NostrRepo>, signer: &Signer, gid: &str) {
+    // Hidden events are no longer returned: repeat until none is left.
+    loop {
+        let ids: Vec<String> = fetch(repo, serde_json::json!({ "#h": [gid] }))
+            .await
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() || repo.hide_events(&ids).await.unwrap_or(0) == 0 {
+            break;
+        }
+    }
+    let ids: Vec<String> = fetch(
+        repo,
+        serde_json::json!({
+            "kinds": [KIND_GROUP_METADATA, KIND_GROUP_ADMINS, KIND_GROUP_MEMBERS, KIND_GROUP_ROLES],
+            "authors": [signer.pubkey()],
+            "#d": [gid],
+        }),
+    )
+    .await
+    .into_iter()
+    .map(|e| e.id)
+    .collect();
+    hide(repo, ids).await;
 }
 
 /// Stores and broadcasts an event made by the relay.
@@ -866,7 +1255,17 @@ pub async fn after_write(
         return;
     };
     let out = match state_write() {
-        Some(mut s) => s.apply(ev, Some(unix_time())),
+        Some(mut s) => {
+            let now = unix_time();
+            // An admin who writes in a group is present.
+            if group_of(ev)
+                .and_then(|g| s.groups.get(g))
+                .is_some_and(|g| g.is_admin(&ev.pubkey))
+            {
+                s.admin_present(&ev.pubkey, now);
+            }
+            s.apply(ev, Some(now))
+        }
         None => return,
     };
     if !out.hide.is_empty() {
@@ -876,32 +1275,7 @@ pub async fn after_write(
         hide(repo, found.into_iter().map(|e| e.id).collect()).await;
     }
     if let Some(gid) = &out.deleted_group {
-        // Hidden events are no longer returned: repeat until none is left.
-        loop {
-            let ids: Vec<String> = fetch(repo, serde_json::json!({ "#h": [gid] }))
-                .await
-                .into_iter()
-                .map(|e| e.id)
-                .collect();
-            if ids.is_empty() || repo.hide_events(&ids).await.unwrap_or(0) == 0 {
-                break;
-            }
-        }
-        let mut ids: Vec<String> = vec![];
-        ids.extend(
-            fetch(
-                repo,
-                serde_json::json!({
-                    "kinds": [KIND_GROUP_METADATA, KIND_GROUP_ADMINS, KIND_GROUP_MEMBERS, KIND_GROUP_ROLES],
-                    "authors": [signer.pubkey()],
-                    "#d": [gid],
-                }),
-            )
-            .await
-            .into_iter()
-            .map(|e| e.id),
-        );
-        hide(repo, ids).await;
+        erase(repo, signer, gid).await;
     }
     if let Some((gid, pk)) = &out.put_user {
         let put = signer.sign(
@@ -937,7 +1311,119 @@ mod tests {
             creators: None,
             max_age_seconds: 3600,
             import_window_seconds: 600,
+            delete_after_days: 0,
+            presence_days: 10,
+            presence_calls: 3,
         }
+    }
+
+    const DAY: u64 = 86_400;
+
+    fn put(id: &str, by: &str, at: u64, tag: &[&str]) -> Event {
+        ev(id, by, KIND_PUT_USER, at, &[&["h", "srv"], tag])
+    }
+
+    #[test]
+    fn a_group_keeps_an_admin() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(&mut s, &put("p1", ALICE, 1001, &["p", BOB]), 1001).unwrap();
+        // The only admin cannot leave, be removed or lose the role.
+        let leave = ev("l1", ALICE, KIND_LEAVE, 1002, &[&["h", "srv"]]);
+        assert!(admit(&mut s, &leave, 1002)
+            .unwrap_err()
+            .contains("last admin"));
+        let remove = ev(
+            "r1",
+            ALICE,
+            KIND_REMOVE_USER,
+            1002,
+            &[&["h", "srv"], &["p", ALICE]],
+        );
+        assert!(admit(&mut s, &remove, 1002).is_err());
+        assert!(admit(&mut s, &put("p2", ALICE, 1002, &["p", ALICE]), 1002).is_err());
+        // The replay of old events does not apply the rule.
+        assert!(s.check(&leave, None).is_ok());
+        // With a second admin, the first may go; an addition without the role strips it.
+        admit(&mut s, &put("p3", ALICE, 1003, &["p", BOB, "admin"]), 1003).unwrap();
+        admit(&mut s, &put("p4", BOB, 1004, &["p", ALICE]), 1004).unwrap();
+        let g = s.group("srv").unwrap();
+        assert!(!g.is_admin(ALICE) && g.is_member(ALICE) && g.is_admin(BOB));
+        // A plain member may not strip an admin.
+        assert!(admit(&mut s, &put("p5", ALICE, 1005, &["p", BOB]), 1005).is_err());
+    }
+
+    #[test]
+    fn a_deleted_group_is_kept_then_erased() {
+        let mut s = State::new(
+            RELAY,
+            &Nip29Config {
+                delete_after_days: 10,
+                ..cfg()
+            },
+        );
+        private_group(&mut s);
+        let del = ev("d1", ALICE, KIND_DELETE_GROUP, 1005, &[&["h", "srv"]]);
+        let out = admit(&mut s, &del, 1005).unwrap();
+        assert_eq!(out.deleted_group, None);
+        // Kept, readable by its members, but it takes no new event.
+        let msg = ev("m1", ALICE, 9, 1006, &[&["h", "srv"]]);
+        assert!(s
+            .check(&msg, Some(1006))
+            .unwrap_err()
+            .starts_with("blocked"));
+        assert!(s.can_read(&msg, Some(ALICE)));
+        assert!(s.due_erasures(1005 + 10 * DAY - 1).is_empty());
+        assert_eq!(s.due_erasures(1005 + 10 * DAY), vec!["srv".to_owned()]);
+        assert!(s.group("srv").is_none());
+    }
+
+    #[test]
+    fn absent_admins_are_called_then_the_group_is_deleted() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        let chan = ev(
+            "c2",
+            ALICE,
+            KIND_CREATE_GROUP,
+            1001,
+            &[&["h", "chan"], &["parent", "srv"], &["private"]],
+        );
+        admit(&mut s, &chan, 1001).unwrap();
+        let t0 = 1000;
+        assert!(s.absences(t0 + 10 * DAY - 1).is_empty());
+        let calls = s.absences(t0 + 10 * DAY);
+        // One call, for the server only (the channel follows it).
+        assert_eq!(
+            calls,
+            vec![Absence::Call {
+                group: "srv".into(),
+                call: 1,
+                admins: vec![ALICE.into()]
+            }]
+        );
+        // An admin who signs in stops the calls.
+        s.admin_present(ALICE, t0 + 11 * DAY);
+        assert!(s.absences(t0 + 20 * DAY).is_empty());
+        let start = t0 + 21 * DAY;
+        for n in 1..=3 {
+            let at = start + (n - 1) * 10 * DAY;
+            assert!(
+                matches!(&s.absences(at)[..], [Absence::Call { call, .. }] if u64::from(*call) == n)
+            );
+        }
+        assert_eq!(
+            s.absences(start + 30 * DAY),
+            vec![Absence::Close {
+                group: "srv".into(),
+                channels: vec!["chan".into()]
+            }]
+        );
+        // Only the relay calls; only an admin says it is present.
+        let call = ev("k1", BOB, KIND_PRESENCE_CALL, 1002, &[&["h", "srv"]]);
+        assert!(s.check(&call, Some(1002)).is_err());
+        let here = ev("k2", ALICE, KIND_ADMIN_PRESENCE, 1002, &[&["h", "srv"]]);
+        assert!(s.check(&here, Some(1002)).is_ok());
     }
 
     fn ev(id: &str, pk: &str, kind: u64, at: u64, tags: &[&[&str]]) -> Event {

@@ -410,3 +410,16 @@ limit_scrapers = false
 # A group moved from another relay starts with its old 9007 creation event;
 # its old events are then accepted during this many seconds. 0 refuses moves.
 #import_window_seconds = 600
+
+# A deleted group (9008) takes no new event and is kept this many days, so that
+# you can save it; then the relay erases it. 0 erases it at once.
+#delete_after_days = 10
+
+# A group keeps at least one admin. The relay notes when an admin was last
+# present (signed in with NIP-42, or wrote in the group). After this many days
+# without any admin, it calls the admins in the group (kind 9904), once every
+# presence_days, presence_calls times. Without an answer, it deletes the group
+# and its channels (then delete_after_days applies). 0 turns the calls off.
+# A change applies after SIGHUP, without a restart.
+#presence_days = 10
+#presence_calls = 3

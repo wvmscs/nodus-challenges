@@ -944,6 +944,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         let repo = db::build_repo(&settings, metrics.clone()).await;
         // NIP-29 groups: rebuild their state before accepting events.
         crate::nip29::replay(&repo).await;
+        tokio::task::spawn(crate::nip29::upkeep(repo.clone(), bcast_tx.clone()));
         // start the database writer task.  Give it a channel for
         // writing events, and for publishing events that have been
         // written (to all connected clients).
@@ -1145,7 +1146,10 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                 _ = &mut stop => break,
                 _ = hangup.recv() => {
                     let network = match Settings::new(&config_file) {
-                        Ok(s) => s.network,
+                        Ok(s) => {
+                            crate::nip29::reload(&s.nip29);
+                            s.network
+                        }
                         Err(e) => {
                             warn!("SIGHUP: configuration file: {:?}; listening unchanged", e);
                             continue;
@@ -1652,6 +1656,9 @@ async fn nostr_server(
                                                         None => "<unspecified>".to_string(),
                                                     };
                                                     info!("client is authenticated: (cid: {}, pubkey: {:?})", cid, pubkey);
+                                                    if let Some(k) = conn.auth_pubkey() {
+                                                        crate::nip29::signed_in(k);
+                                                    }
                                                     // Send OK message to confirm successful authentication (NIP-42)
                                                     if ws_stream.send(make_notice_message(&Notice::saved(event.id))).await.is_err() {
                                                         debug!("failed to send notice, closing connection (cid: {})", cid);
