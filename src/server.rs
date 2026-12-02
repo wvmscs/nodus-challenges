@@ -763,6 +763,24 @@ fn create_metrics() -> (Registry, NostrMetrics) {
     .unwrap();
     let nip29_groups =
         IntGauge::with_opts(Opts::new("nostr_nip29_groups", "NIP-29 groups kept")).unwrap();
+    let flood_refused = IntCounterVec::new(
+        Opts::new(
+            "nostr_flood_refused_total",
+            "Events refused by flood control, by reason",
+        ),
+        vec!["reason"].as_slice(),
+    )
+    .unwrap();
+    let flood_channels = IntGauge::with_opts(Opts::new(
+        "nostr_flood_channels",
+        "Channels in flood state now",
+    ))
+    .unwrap();
+    let flood_keys = IntGauge::with_opts(Opts::new(
+        "nostr_flood_keys",
+        "Keys whose age the relay keeps",
+    ))
+    .unwrap();
     let build_info = IntGaugeVec::new(
         Opts::new("nostr_relay_build_info", "Version of the relay (value 1)"),
         &["version", "commit"],
@@ -783,11 +801,14 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         &event_queue_max,
         &db_bytes,
         &nip29_groups,
+        &flood_channels,
+        &flood_keys,
     ] {
         registry.register(Box::new(g.clone())).unwrap();
     }
     registry.register(Box::new(build_info)).unwrap();
     registry.register(Box::new(rate_limited.clone())).unwrap();
+    registry.register(Box::new(flood_refused.clone())).unwrap();
     registry.register(Box::new(query_sub.clone())).unwrap();
     registry.register(Box::new(query_db.clone())).unwrap();
     registry.register(Box::new(write_events.clone())).unwrap();
@@ -820,6 +841,9 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         event_queue_max,
         db_bytes,
         nip29_groups,
+        flood_refused,
+        flood_channels,
+        flood_keys,
     };
     (registry, metrics)
 }
@@ -861,6 +885,12 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         error!("{}", e);
         return Err(Error::CustomError(e));
     }
+    // Flood control for open channels (key ages kept in the data folder).
+    crate::flood::init(
+        &settings.flood,
+        settings.limits.min_pow_difficulty,
+        &settings.database.data_directory,
+    );
     // address whitelisting settings
     if let Some(addr_whitelist) = &settings.authorization.pubkey_whitelist {
         info!(
@@ -1140,12 +1170,26 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                 .expect("could not define signal");
         let stop = ctrl_c_or_signal(webserver_shutdown_listen);
         tokio::pin!(stop);
+        // Key ages of flood control are written every five minutes, and at the end.
+        let mut save_keys = tokio::time::interval(Duration::from_secs(300));
+        save_keys.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = &mut stop => break,
+                _ = save_keys.tick() => {
+                    tokio::task::spawn_blocking(crate::flood::save).await.ok();
+                }
                 _ = hangup.recv() => {
                     let network = match Settings::new(&config_file) {
-                        Ok(s) => s.network,
+                        Ok(s) => {
+                            // Flood control: new settings at once, key ages kept.
+                            crate::flood::init(
+                                &s.flood,
+                                s.limits.min_pow_difficulty,
+                                &s.database.data_directory,
+                            );
+                            s.network
+                        }
                         Err(e) => {
                             warn!("SIGHUP: configuration file: {:?}; listening unchanged", e);
                             continue;
@@ -1205,6 +1249,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             m.stop().await;
         }
         served.stop().await;
+        tokio::task::spawn_blocking(crate::flood::save).await.ok();
     });
     Ok(())
 }
@@ -1283,6 +1328,22 @@ fn make_notice_message(notice: &Notice) -> Message {
     };
 
     Message::text(json.to_string())
+}
+
+/// Filter fields `min_pow` and `min_key_age` (flood control) on a stored event: the
+/// database query does not know them, so they are applied here. The age of the key
+/// is taken at the event's `created_at`.
+fn stored_flood_filters_pass(result: &db::QueryResult, conn: &conn::ClientConn) -> bool {
+    let Some(sub) = conn.subscriptions().get(&result.sub_id) else {
+        return true;
+    };
+    if !sub.has_flood_fields() {
+        return true;
+    }
+    match serde_json::from_str::<Event>(&result.event) {
+        Ok(event) => sub.interested_in_stored_event(&event),
+        Err(_) => false,
+    }
 }
 
 fn allowed_to_send(event_str: &str, conn: &conn::ClientConn, settings: &Settings) -> bool {
@@ -1457,7 +1518,9 @@ async fn nostr_server(
                         metrics.disconnects.with_label_values(&["send_error"]).inc();
                         break;
                     }
-                } else if allowed_to_send(&query_result.event, &conn, &settings) {
+                } else if allowed_to_send(&query_result.event, &conn, &settings)
+                    && stored_flood_filters_pass(&query_result, &conn)
+                {
                     metrics.sent_events.with_label_values(&["db"]).inc();
                     client_received_event_count += 1;
                     // send a result
@@ -1590,6 +1653,17 @@ async fn nostr_server(
                                             auth_pubkey: conn.auth_pubkey().cloned(),
                                             event: e.clone(),
                                         });
+                                    }
+                                    // Flood control: proof of work, limits per key,
+                                    // address and channel, flood state of the channel.
+                                    if let Err(r) = crate::flood::check(&e, conn.ip()) {
+                                        metrics.flood_refused.with_label_values(&[r.reason()]).inc();
+                                        if ws_stream.send(make_notice_message(&Notice::flood(e.id.clone(), &r))).await.is_err() {
+                                            debug!("failed to send notice, closing connection (cid: {})", cid);
+                                            metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                            break;
+                                        }
+                                        continue;
                                     }
                                     // Never wait here: a full queue must not stop
                                     // this connection (no reads, no OK, no
@@ -1860,6 +1934,9 @@ pub struct NostrMetrics {
     pub event_queue_max: IntGauge,   // size of the persist queue
     pub db_bytes: IntGauge,          // size of the SQLite files (read at scrape)
     pub nip29_groups: IntGauge,      // NIP-29 groups (read at scrape)
+    pub flood_refused: IntCounterVec, // events refused by flood control, by reason
+    pub flood_channels: IntGauge,    // channels in flood state (read at scrape)
+    pub flood_keys: IntGauge,        // keys whose age is kept (read at scrape)
 }
 
 /// Counts one open connection and its subscriptions, and takes them off when the
@@ -1924,6 +2001,12 @@ fn metrics_text(
     metrics
         .nip29_groups
         .set(i64::try_from(crate::nip29::group_count()).unwrap_or(i64::MAX));
+    metrics
+        .flood_channels
+        .set(i64::try_from(crate::flood::flood_channel_count()).unwrap_or(i64::MAX));
+    metrics
+        .flood_keys
+        .set(i64::try_from(crate::flood::key_count()).unwrap_or(i64::MAX));
     let mut buffer = vec![];
     TextEncoder::new()
         .encode(&registry.gather(), &mut buffer)

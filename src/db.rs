@@ -397,7 +397,8 @@ fn publish_ephemeral(
 ) {
     let event = &subm.event;
     if let Some(lim) = limiter {
-        if lim.check().is_err() {
+        // Fairness under flood: keys the relay has known for a while still pass.
+        if lim.check().is_err() && !crate::flood::is_known(&event.pubkey) {
             limit_log.refused("ephemeral events");
             metrics
                 .rate_limited
@@ -569,7 +570,8 @@ async fn store_events(
 
         // Limit of stored events: refuse at once, never sleep.
         if let Some(lim) = &write_lim {
-            if lim.check().is_err() {
+            // Fairness under flood: keys the relay has known for a while still pass.
+            if lim.check().is_err() && !crate::flood::is_known(&event.pubkey) {
                 write_log.refused("event creation");
                 metrics
                     .rate_limited

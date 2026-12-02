@@ -1460,6 +1460,8 @@ mod tests {
                 'd',
                 TagOperand::Or(HashSet::from(["test".to_owned()])),
             )])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1483,6 +1485,8 @@ mod tests {
                 'd',
                 TagOperand::Or(HashSet::from(["test".to_owned(), "test2".to_owned()])),
             )])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1509,6 +1513,8 @@ mod tests {
                 'd',
                 TagOperand::And(HashSet::from(["test".to_owned(), "test2".to_owned()])),
             )])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1547,6 +1553,8 @@ mod tests {
                     "84de35e2584d2b144aae823c9ed0b0f3deda09648530b93d1a2a146d1dea9864".to_owned(),
                 ])),
             )])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1576,6 +1584,8 @@ mod tests {
             authors: None,
             limit: None,
             tags: Some(HashMap::from([('a', TagOperand::And(HashSet::new()))])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1601,6 +1611,8 @@ mod tests {
                 'd',
                 TagOperand::Or(HashSet::from(["test".to_owned()])),
             )])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
@@ -1626,6 +1638,8 @@ mod tests {
                 ('d', TagOperand::Or(HashSet::from(["test".to_owned()]))),
                 ('e', TagOperand::Or(HashSet::from(["event1".to_owned()]))),
             ])),
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
 
