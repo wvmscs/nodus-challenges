@@ -268,6 +268,76 @@ pub struct Nip29 {
     pub presence_calls: u32,
 }
 
+/// Notoriety tokens. See `src/notoriety/` and `docs/notoriety.md`. Read again on
+/// SIGHUP; the lists in memory are kept.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+#[serde(default)]
+pub struct Notoriety {
+    /// Answer the TOKEN messages and brake the covered kinds. On by default.
+    pub enabled: bool,
+    /// Kinds that tokens cover (open channels).
+    pub kinds: Vec<u64>,
+    /// An event of a covered kind without a token: "accept" (flood control applies,
+    /// level none for the readers) or "refuse" (`token-required:`).
+    pub without_token: String,
+    /// Effort of the calculation (average number of Equi-X solutions).
+    pub effort: u32,
+    /// Seconds to send a solution after the challenge.
+    pub challenge_seconds: u64,
+    /// Days a token stays valid; it is renewed after half of its life.
+    pub token_days: u64,
+    /// Seconds without an event after which the relay forgets the row of a key.
+    pub idle_forget_seconds: u64,
+    /// Key changes allowed per hour and per token.
+    pub max_changes_per_hour: u8,
+    /// Brakes: one event per this many seconds, and a burst.
+    pub low_every_seconds: f64,
+    pub low_burst: f64,
+    pub medium_every_seconds: f64,
+    pub medium_burst: f64,
+    /// Low to medium: events, and seconds at the level.
+    pub medium_after_events: u32,
+    pub medium_after_seconds: u64,
+    /// Medium to high: events, and seconds at the level.
+    pub high_after_events: u32,
+    pub high_after_seconds: u64,
+    /// Most rows in the rate list, and most numbers in the spent list.
+    pub max_rows: usize,
+    pub max_spent: usize,
+    /// File of the relay's secret (64 hex characters). Not set: `notoriety.key` in
+    /// the data folder, made at the first start. The environment variable
+    /// `NOTORIETY_SECRET` takes precedence.
+    pub secret_file: Option<String>,
+}
+
+impl Default for Notoriety {
+    fn default() -> Self {
+        let d = crate::notoriety::relay::Config::default();
+        Self {
+            enabled: true,
+            kinds: vec![20000],
+            without_token: "accept".to_owned(),
+            effort: d.effort,
+            challenge_seconds: d.challenge_ttl,
+            token_days: d.token_life / 86_400,
+            idle_forget_seconds: d.idle_forget,
+            max_changes_per_hour: d.max_changes_per_hour,
+            low_every_seconds: d.low.every,
+            low_burst: d.low.burst,
+            medium_every_seconds: d.medium.every,
+            medium_burst: d.medium.burst,
+            medium_after_events: d.to_medium.events,
+            medium_after_seconds: d.to_medium.after,
+            high_after_events: d.to_high.events,
+            high_after_seconds: d.to_high.after,
+            max_rows: d.max_rows,
+            max_spent: d.max_spent,
+            secret_file: None,
+        }
+    }
+}
+
 /// Flood control for open channels. See `src/flood.rs` and
 /// `docs/flood-control.md`. Read again on SIGHUP.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -371,6 +441,7 @@ pub struct Settings {
     pub observation: Observation,
     pub nip29: Nip29,
     pub flood: Flood,
+    pub notoriety: Notoriety,
     /// The configuration file it was read from, read again on SIGHUP.
     #[serde(skip)]
     pub config_file: Option<String>,
@@ -685,6 +756,7 @@ impl Default for Settings {
                 presence_calls: 3,
             },
             flood: Flood::default(),
+            notoriety: Notoriety::default(),
             config_file: None,
         }
     }

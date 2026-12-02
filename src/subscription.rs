@@ -61,6 +61,9 @@ pub struct ReqFilter {
     /// Flood control: only events whose author the relay has known for at least
     /// this many seconds.
     pub min_key_age: Option<u64>,
+    /// Notoriety tokens: only events of covered kinds whose author has at least
+    /// this level now (0 none, 1 low, 2 medium, 3 high). Other kinds pass.
+    pub min_level: Option<u8>,
     /// Force no matches due to malformed data
     // we can't represent it in the req filter, so we don't want to
     // erroneously match.  This basically indicates the req tried to
@@ -88,6 +91,9 @@ impl Serialize for ReqFilter {
         }
         if let Some(p) = &self.min_pow {
             map.serialize_entry("min_pow", p)?;
+        }
+        if let Some(l) = &self.min_level {
+            map.serialize_entry("min_level", l)?;
         }
         if let Some(a) = &self.min_key_age {
             map.serialize_entry("min_key_age", a)?;
@@ -130,6 +136,7 @@ impl<'de> Deserialize<'de> for ReqFilter {
             tags: None,
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
         let empty_string = "".into();
@@ -154,6 +161,8 @@ impl<'de> Deserialize<'de> for ReqFilter {
                 rf.min_pow = Deserialize::deserialize(val).ok();
             } else if key == "min_key_age" {
                 rf.min_key_age = Deserialize::deserialize(val).ok();
+            } else if key == "min_level" {
+                rf.min_level = Deserialize::deserialize(val).ok();
             } else if key == "since" {
                 rf.since = Deserialize::deserialize(val).ok();
             } else if key == "until" {
@@ -403,12 +412,15 @@ impl ReqFilter {
             && self
                 .min_key_age
                 .is_none_or(|a| crate::flood::key_age_ok(&event.pubkey, a, at))
+            && self
+                .min_level
+                .is_none_or(|l| crate::notoriety::global::level_ok(&event.pubkey, event.kind, l))
     }
 
     /// True if this filter has a flood control field.
     #[must_use]
     pub fn has_flood_fields(&self) -> bool {
-        self.min_pow.is_some() || self.min_key_age.is_some()
+        self.min_pow.is_some() || self.min_key_age.is_some() || self.min_level.is_some()
     }
 }
 
