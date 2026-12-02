@@ -8,6 +8,10 @@ use std::time::Duration;
 #[allow(unused)]
 pub struct Info {
     pub relay_url: Option<String>,
+    /// Other addresses of the same relay (another name behind the HTTPS front). NIP-42
+    /// accepts an AUTH for any of them; NIP-11 gives the one the client asked for.
+    #[serde(default)]
+    pub relay_aliases: Option<Vec<String>>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub pubkey: Option<String>,
@@ -58,6 +62,10 @@ pub struct Network {
     #[serde(default)]
     pub metrics_listen: Option<String>,
     pub remote_ip_header: Option<String>, // retrieve client IP from this HTTP header if present
+    /// Addresses of the HTTPS front, comma-separated (IPv4 or IPv6); only from them is
+    /// `remote_ip_header` read. `*` or not set: from any address.
+    #[serde(default)]
+    pub trusted_proxy: Option<String>,
     pub ping_interval_seconds: u32,
 }
 
@@ -552,6 +560,7 @@ impl Default for Settings {
         Settings {
             info: Info {
                 relay_url: None,
+                relay_aliases: None,
                 name: Some("Unnamed nostr-rs-relay".to_owned()),
                 description: None,
                 pubkey: None,
@@ -582,6 +591,7 @@ impl Default for Settings {
                 listen: None,
                 metrics_listen: None,
                 remote_ip_header: None,
+                trusted_proxy: None,
             },
             limits: Limits {
                 messages_per_sec: None,

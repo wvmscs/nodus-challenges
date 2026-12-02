@@ -204,15 +204,13 @@ impl ClientConn {
                     }
                 }
 
-                match (relay.and_then(host_str), host_str(relay_url)) {
-                    (Some(received_relay), Some(our_relay)) => {
-                        if received_relay != our_relay {
-                            return Err(Error::AuthFailure);
-                        }
-                    }
-                    (_, _) => {
-                        return Err(Error::AuthFailure);
-                    }
+                // `relay_url` or one of `relay_aliases` (crate::front).
+                let ours = relay.is_some_and(|r| {
+                    crate::front::is_ours(r)
+                        || host_str(r).is_some_and(|h| host_str(relay_url) == Some(h))
+                });
+                if !ours {
+                    return Err(Error::AuthFailure);
                 }
 
                 self.auth = AuthPubkey(event.pubkey.clone());

@@ -114,15 +114,16 @@ async fn handle_web_request(
                                 .await;
                                 let origin = get_header_string("origin", request.headers());
                                 let user_agent = get_header_string("user-agent", request.headers());
-                                // determine the remote IP from headers if the exist
+                                // The client's address: from `remote_ip_header` when the
+                                // connection comes from the front (`trusted_proxy`), else
+                                // the address of the connection.
                                 let header_ip = settings
                                     .network
                                     .remote_ip_header
                                     .as_ref()
                                     .and_then(|x| get_header_string(x, request.headers()));
-                                // use the socket addr as a backup
                                 let remote_ip =
-                                    header_ip.unwrap_or_else(|| remote_addr.ip().to_string());
+                                    crate::front::client_ip(remote_addr.ip(), header_ip.as_deref());
                                 let client_info = ClientInfo {
                                     remote_ip,
                                     user_agent,
@@ -172,7 +173,13 @@ async fn handle_web_request(
                     if mt_str.contains("application/nostr+json") {
                         // build a relay info response
                         debug!("Responding to server info request");
-                        let rinfo = RelayInfo::from(settings);
+                        let mut rinfo = RelayInfo::from(settings);
+                        // The name the client asked for, if it is one of the relay's.
+                        let host = get_header_string("x-forwarded-host", request.headers())
+                            .or_else(|| get_header_string("host", request.headers()));
+                        if let Some(url) = crate::front::url_for_host(host.as_deref()) {
+                            rinfo.id = Some(url);
+                        }
                         let b = Body::from(serde_json::to_string_pretty(&rinfo).unwrap());
                         return Ok(Response::builder()
                             .status(200)
@@ -871,6 +878,11 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         error!("listening: {}", e);
         Error::CustomError(e)
     })?;
+    // The names of the relay and the addresses of its HTTPS front.
+    crate::front::set(settings).map_err(|e| {
+        error!("{}", e);
+        Error::CustomError(e)
+    })?;
     // Where the relay gives its metrics: nowhere unless the administrator chooses.
     let metrics_endpoints = settings.network.metrics_endpoints().map_err(|e| {
         error!("metrics: {}", e);
@@ -1190,6 +1202,10 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                                 s.limits.min_pow_difficulty,
                                 &s.database.data_directory,
                             );
+                            // The names and the front apply at once.
+                            if let Err(e) = crate::front::set(&s) {
+                                warn!("SIGHUP: names and front unchanged: {}", e);
+                            }
                             s.network
                         }
                         Err(e) => {

@@ -7,6 +7,7 @@ pub mod delegation;
 pub mod error;
 pub mod event;
 pub mod flood;
+pub mod front;
 pub mod info;
 pub mod keys;
 pub mod listen;
