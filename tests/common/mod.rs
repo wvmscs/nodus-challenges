@@ -42,6 +42,8 @@ pub fn start_relay_with(adjust: impl FnOnce(&mut config::Settings, u16)) -> Resu
     settings.database.in_memory = true;
     settings.database.min_conn = 4;
     settings.database.max_conn = 8;
+    // No file of key ages (flood control) in the working folder.
+    settings.flood.key_memory_file = Some(String::new());
     adjust(&mut settings, port);
     let (shutdown_tx, shutdown_rx): (MpscSender<()>, MpscReceiver<()>) = syncmpsc::channel();
     let handle = thread::spawn(move || {

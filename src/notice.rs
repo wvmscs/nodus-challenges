@@ -6,6 +6,8 @@ pub enum EventResultStatus {
     RateLimited,
     Error,
     Restricted,
+    /// `pow:` the event needs more proof of work (NIP-13).
+    Pow,
 }
 
 pub struct EventResult {
@@ -25,7 +27,12 @@ impl EventResultStatus {
     pub fn to_bool(&self) -> bool {
         match self {
             Self::Duplicate | Self::Saved => true,
-            Self::Invalid | Self::Blocked | Self::RateLimited | Self::Error | Self::Restricted => {
+            Self::Invalid
+            | Self::Blocked
+            | Self::RateLimited
+            | Self::Error
+            | Self::Restricted
+            | Self::Pow => {
                 false
             }
         }
@@ -41,6 +48,7 @@ impl EventResultStatus {
             Self::RateLimited => "rate-limited",
             Self::Error => "error",
             Self::Restricted => "restricted",
+            Self::Pow => "pow",
         }
     }
 }
@@ -68,6 +76,22 @@ impl Notice {
     #[must_use]
     pub fn blocked(id: String, msg: &str) -> Notice {
         Notice::prefixed(id, msg, EventResultStatus::Blocked)
+    }
+
+    #[must_use]
+    pub fn pow(id: String, msg: &str) -> Notice {
+        Notice::prefixed(id, msg, EventResultStatus::Pow)
+    }
+
+    /// The answer to an event refused by flood control.
+    #[must_use]
+    pub fn flood(id: String, refusal: &crate::flood::Refusal) -> Notice {
+        let msg = refusal.message();
+        match refusal {
+            crate::flood::Refusal::Pow { .. } => Notice::pow(id, &msg),
+            crate::flood::Refusal::RateLimited { .. } => Notice::rate_limited(id, &msg),
+            crate::flood::Refusal::Blocked { .. } => Notice::blocked(id, &msg),
+        }
     }
 
     #[must_use]

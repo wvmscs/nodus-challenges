@@ -118,6 +118,8 @@ port = 8080
 #   nostr_event_queue, nostr_event_queue_max          events waiting to be stored
 #   nostr_db_bytes, nostr_db_connections              SQLite files, connections
 #   nostr_nip29_groups                                NIP-29 groups
+#   nostr_flood_refused_total{reason},
+#   nostr_flood_channels, nostr_flood_keys            flood control
 #   nostr_query_seconds, nostr_filter_seconds,
 #   nostr_events_write_seconds                        durations (histograms)
 #   nostr_cmd_{req,event,close,auth}_total            commands received
@@ -423,3 +425,75 @@ limit_scrapers = false
 # A change applies after SIGHUP, without a restart.
 #presence_days = 10
 #presence_calls = 3
+
+[flood]
+# Flood control for open channels (see docs/flood-control.md). A channel is
+# the value of a `g` tag (location) or of an `h` tag (NIP-29 group). The relay
+# remembers when it first accepted each key: the age of the key. Outside a
+# flood nothing changes for users. Every key below is read again on SIGHUP
+# (systemctl reload, kill -HUP, docker compose kill -s HUP): no restart.
+# Refusals follow NIP-01: "pow: 20 bits required", "rate-limited: ...",
+# "blocked: ...".
+
+# Turn flood control on.
+#enabled = true
+
+# Proof of work (NIP-13 bits) always required, by kind. Kinds not listed use
+# limits.min_pow_difficulty, else 0. bitchat iOS sends no proof of work: more
+# than 0 for kind 20000 refuses its users.
+#pow_by_kind = { "20000" = 0, "20001" = 0 }
+
+# A key is "known" this many seconds after the relay first accepted it.
+#known_after_seconds = 600
+
+# Flood state of a channel: it starts when `new_keys` new keys post in the
+# channel within `window_seconds`, and ends after `window_seconds` without
+# that. 0 for new_keys: never.
+#window_seconds = 300
+#new_keys = 20
+
+# In flood state, a new key must bring this proof of work, and at most this
+# many new keys pass per minute in the channel. Known keys pass as usual.
+#new_key_pow = 20
+#flood_new_keys_per_min = 6
+
+# Events per minute (and burst) per key, for every kind. 0 (default): no
+# limit. Useful against a simple robot; a B2 node sends many kind 20420
+# packets with one key, so keep it well above that (for example 300).
+#key_per_min = 0
+#key_burst = 10
+
+# Events per minute per client address and per network (/24 in IPv4, /48 in
+# IPv6), for every kind. Behind a proxy, set network.remote_ip_header. Many
+# users share an address (Tor exits, B2 nodes behind one router). 0 (default):
+# no limit; for example 600 and 3000.
+#ip_per_min = 0
+#net_per_min = 0
+
+# Tor exits carry many users: a file of their addresses (one per line, for
+# example the Tor Project's bulk exit list) multiplies their limits.
+#tor_exit_list = "/data/tor-exits.txt"
+#tor_exit_factor = 10
+
+# Events per minute accepted in one channel. Past it, new keys are refused
+# first. 0: no limit.
+#channel_per_min = 300
+
+# Refuse a text from a new key when this many keys sent a nearly identical
+# one in the channel within window_seconds. 0: off.
+#similar_count = 0
+
+# Files of patterns (regular expressions, one per line, `#` for a comment,
+# case ignored) refused in the content and in the nickname (`n` tag).
+#content_patterns = "/data/content-patterns.txt"
+#nickname_patterns = "/data/nickname-patterns.txt"
+
+# Key ages: kept this many days after a key's last event, at most this many
+# keys, in this file of the data folder (absolute path allowed; "" for none).
+#key_memory_days = 30
+#max_keys = 1000000
+#key_memory_file = "flood-keys.bin"
+
+# Largest `min_key_age` (seconds) a subscription may ask (filter fields
+# `min_key_age` and `min_pow`, see docs/flood-control.md).
+#min_key_age_max = 86400

@@ -55,6 +55,12 @@ pub struct ReqFilter {
     pub limit: Option<u64>,
     /// Set of tags
     pub tags: Option<HashMap<char, TagOperand>>,
+    /// Flood control: only events with at least this proof of work (NIP-13 bits,
+    /// committed by the `nonce` tag when there is one).
+    pub min_pow: Option<u32>,
+    /// Flood control: only events whose author the relay has known for at least
+    /// this many seconds.
+    pub min_key_age: Option<u64>,
     /// Force no matches due to malformed data
     // we can't represent it in the req filter, so we don't want to
     // erroneously match.  This basically indicates the req tried to
@@ -79,6 +85,12 @@ impl Serialize for ReqFilter {
         }
         if let Some(since) = &self.since {
             map.serialize_entry("since", since)?;
+        }
+        if let Some(p) = &self.min_pow {
+            map.serialize_entry("min_pow", p)?;
+        }
+        if let Some(a) = &self.min_key_age {
+            map.serialize_entry("min_key_age", a)?;
         }
         if let Some(limit) = &self.limit {
             map.serialize_entry("limit", limit)?;
@@ -116,6 +128,8 @@ impl<'de> Deserialize<'de> for ReqFilter {
             authors: None,
             limit: None,
             tags: None,
+            min_pow: None,
+            min_key_age: None,
             force_no_match: false,
         };
         let empty_string = "".into();
@@ -136,6 +150,10 @@ impl<'de> Deserialize<'de> for ReqFilter {
                 rf.ids = raw_ids;
             } else if key == "kinds" {
                 rf.kinds = Deserialize::deserialize(val).ok();
+            } else if key == "min_pow" {
+                rf.min_pow = Deserialize::deserialize(val).ok();
+            } else if key == "min_key_age" {
+                rf.min_key_age = Deserialize::deserialize(val).ok();
             } else if key == "since" {
                 rf.since = Deserialize::deserialize(val).ok();
             } else if key == "until" {
@@ -252,6 +270,22 @@ impl Subscription {
         self.filters.iter().any(|f| f.limit != Some(0))
     }
 
+    /// True if a filter has a flood control field.
+    #[must_use]
+    pub fn has_flood_fields(&self) -> bool {
+        self.filters.iter().any(ReqFilter::has_flood_fields)
+    }
+
+    /// For a stored event that the database matched: true if a filter also
+    /// accepts it with its flood control fields, the key age taken at the
+    /// event's `created_at`.
+    #[must_use]
+    pub fn interested_in_stored_event(&self, event: &Event) -> bool {
+        self.filters.iter().any(|f| {
+            f.interested_in_event_ignoring_flood(event) && f.flood_match(event, Some(event.created_at))
+        })
+    }
+
     /// Determine if this subscription matches a given [`Event`].  Any
     /// individual filter match is sufficient.
     #[must_use]
@@ -345,6 +379,12 @@ impl ReqFilter {
     /// Determine if all populated fields in this filter match the provided event.
     #[must_use]
     pub fn interested_in_event(&self, event: &Event) -> bool {
+        self.interested_in_event_ignoring_flood(event) && self.flood_match(event, None)
+    }
+
+    /// All fields but those of flood control.
+    #[must_use]
+    pub fn interested_in_event_ignoring_flood(&self, event: &Event) -> bool {
         //        self.id.as_ref().map(|v| v == &event.id).unwrap_or(true)
         self.ids_match(event)
             && self.since.map_or(true, |t| event.created_at >= t)
@@ -354,11 +394,49 @@ impl ReqFilter {
             && self.tag_match(event)
             && !self.force_no_match
     }
+
+    /// Flood control fields; `at` is the time at which the key age is taken (now
+    /// when `None`).
+    fn flood_match(&self, event: &Event, at: Option<u64>) -> bool {
+        self.min_pow
+            .is_none_or(|p| crate::flood::pow_of(event) >= p)
+            && self
+                .min_key_age
+                .is_none_or(|a| crate::flood::key_age_ok(&event.pubkey, a, at))
+    }
+
+    /// True if this filter has a flood control field.
+    #[must_use]
+    pub fn has_flood_fields(&self) -> bool {
+        self.min_pow.is_some() || self.min_key_age.is_some()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flood_fields_parse_and_filter() -> Result<()> {
+        let raw = r##"["REQ","s",{"kinds":[20000],"#g":["u0"],"min_pow":8,"min_key_age":600}]"##;
+        let s: Subscription = serde_json::from_str(raw)?;
+        let f = s.filters.first().unwrap();
+        assert_eq!(f.min_pow, Some(8));
+        assert_eq!(f.min_key_age, Some(600));
+        assert!(s.has_flood_fields());
+        let mut e = Event::simple_event();
+        e.kind = 20000;
+        e.tags = vec![vec!["g".into(), "u0".into()]];
+        e.build_index();
+        e.id = "ffff".into();
+        assert!(f.interested_in_event_ignoring_flood(&e));
+        // 0 bits of proof of work: refused by min_pow.
+        assert!(!f.interested_in_event(&e));
+        e.id = "00ff".into();
+        // Flood control is not started in unit tests: min_key_age is ignored.
+        assert!(f.interested_in_event(&e));
+        Ok(())
+    }
 
     #[test]
     fn empty_request_parse() -> Result<()> {
