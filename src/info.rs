@@ -48,6 +48,18 @@ pub struct Limitation {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_limit: Option<usize>,
+
+    /// Flood control (draft NIP): proof of work always required, by kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_pow_by_kind: Option<std::collections::HashMap<String, u32>>,
+
+    /// Flood control: proof of work a new key must bring in a flooded channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_key_pow: Option<u32>,
+
+    /// Flood control: largest `min_key_age` a subscription may ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_key_age_max: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -121,6 +133,7 @@ impl From<Settings> for RelayInfo {
             .created_at_upper_limit
             .or(c.options.reject_future_seconds);
 
+        let flood = crate::flood::nip11_limits(&c.flood, c.limits.min_pow_difficulty);
         let limitations = Limitation {
             max_message_length: c.limits.max_ws_message_bytes,
             max_subscriptions: c.limits.max_subscriptions,
@@ -140,6 +153,9 @@ impl From<Settings> for RelayInfo {
             created_at_lower_limit: c.limits.created_at_lower_limit,
             created_at_upper_limit,
             default_limit: c.limits.default_limit,
+            min_pow_by_kind: flood.as_ref().map(|f| f.0.clone()),
+            new_key_pow: flood.as_ref().map(|f| f.1),
+            min_key_age_max: flood.as_ref().map(|f| f.2),
         };
 
         let (payment_url, fees) = if p.enabled {
@@ -220,6 +236,9 @@ mod tests {
             created_at_lower_limit: Some(31536000),
             created_at_upper_limit: Some(3),
             default_limit: Some(500),
+            min_pow_by_kind: None,
+            new_key_pow: Some(20),
+            min_key_age_max: None,
         };
 
         let json = serde_json::to_string(&lim).unwrap();

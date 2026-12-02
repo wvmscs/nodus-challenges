@@ -152,6 +152,12 @@ settings.
 Under load, the relay refuses events with `rate-limited:` instead of
 making clients wait: see [Event admission under load](docs/event-admission.md).
 
+Against floods of open channels (one new key per message), the relay
+remembers the age of each key, puts a flooded channel in a flood state where
+new keys pay proof of work within a quota, and lets readers ask for
+`min_key_age` and `min_pow` in their filters: see
+[Flood control](docs/flood-control.md).
+
 Keys in `config.toml` (`info.pubkey`, `pubkey_whitelist`, `nip29.creators`)
 may be written as `npub` or hex. To make a key pair:
 

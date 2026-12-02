@@ -38,12 +38,20 @@ The relay refuses to start if the key is wrong.
 | Join | In a `closed` group, `9021` needs a `code` created by `9009`; a code is used once. The relay then issues a `9000` put-user signed with its key. |
 | Read | Events of a `private` group (and its `39001`/`39002` lists) are sent only to connections authenticated (NIP-42) as members. The `39000` metadata of a `hidden` group is sent only to members. |
 | State | After each change the relay publishes `39000` metadata and flags, `39001` admins and roles, `39002` members, `39003` roles. Only the relay may publish these kinds. |
-| Delete | `9005` hides the named events of the group; `9008` hides every event of the group and its state. |
+| Delete | `9005` hides the named events of the group. After `9008`, the group takes no new event; it is kept `delete_after_days` (default 10), so that the operator can save it, then the relay hides every event of the group and its state. |
+| Admins | A group keeps at least one admin: the relay refuses the `9022` leave, the `9001` removal and the `9000` addition without the `admin` role that would leave it without one. The last admin deletes the group instead; while other admins remain, the relay refuses a `9008` on a group that is not a channel. A `9000` addition sets the roles: without roles, the user is a plain member. |
+| Presence | An admin is present when it signs in (NIP-42) or writes in the group (`9903` says it only). After `presence_days` (default 10) without any admin, the relay publishes a call `9904` in the group (tags `call <n> <of>`, `days`, and `p` for each admin), once every `presence_days`, `presence_calls` times (default 3). Without an answer, it publishes a `9904` with the tag `closed`, then deletes the group and its channels (groups whose creation has a `parent` tag naming it). Only the relay signs `9904`; only an admin signs `9903`. |
 | Restart | The state is rebuilt from the stored `9000`–`9022` events, with the same checks. |
 
 Flags are tags of `9007` (at creation) or `9002`: `private`/`public`,
 `closed`/`open`, `hidden`/`visible`, `restricted`/`unrestricted`.A members-only
 group is created `private`, `closed` and `restricted`.
+
+## Settings applied without a restart
+
+`delete_after_days`, `presence_days`, `presence_calls`, `creators`,
+`max_age_seconds` and `import_window_seconds` are read again on SIGHUP. The
+relay keeps the presence of admins in `nip29-presence.json`, in its data folder.
 
 ## Moving a group
 

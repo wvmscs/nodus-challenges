@@ -258,6 +258,95 @@ pub struct Nip29 {
     /// After a group moved from another relay is created here, its old
     /// events are accepted during this many seconds. 0 refuses moves.
     pub import_window_seconds: u64,
+    /// A deleted group (9008) is kept this many days, so that the operator can save it,
+    /// then erased. Meanwhile it takes no new event. 0 erases it at once.
+    pub delete_after_days: u64,
+    /// Days without any admin of a group: the relay then calls the admins. 0 turns the
+    /// calls off.
+    pub presence_days: u64,
+    /// Calls, one every `presence_days`, before the relay deletes a group without admins.
+    pub presence_calls: u32,
+}
+
+/// Flood control for open channels. See `src/flood.rs` and
+/// `docs/flood-control.md`. Read again on SIGHUP.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(unused)]
+#[serde(default)]
+pub struct Flood {
+    /// Turn flood control on. On by default.
+    pub enabled: bool,
+    /// Proof of work (NIP-13 bits) always required, by kind (keys are kind numbers
+    /// as text). Kinds not listed use `limits.min_pow_difficulty`, else 0.
+    pub pow_by_kind: std::collections::HashMap<String, u32>,
+    /// A key is "known" once the relay has accepted it this many seconds ago.
+    pub known_after_seconds: u64,
+    /// Window of the flood state of a channel, in seconds.
+    pub window_seconds: u64,
+    /// New keys in one channel within the window that start the flood state.
+    /// 0: never.
+    pub new_keys: u32,
+    /// Proof of work a new key must bring in a channel in flood state.
+    pub new_key_pow: u32,
+    /// New keys accepted per minute in a channel in flood state.
+    pub flood_new_keys_per_min: u32,
+    /// Events per minute and burst, per key. 0: no limit.
+    pub key_per_min: u32,
+    pub key_burst: u32,
+    /// Events per minute per address, and per network (/24 in IPv4, /48 in IPv6).
+    /// 0: no limit.
+    pub ip_per_min: u32,
+    pub net_per_min: u32,
+    /// File of Tor exit addresses (one per line), whose limits are multiplied by
+    /// `tor_exit_factor`. Not set: no special case.
+    pub tor_exit_list: Option<String>,
+    pub tor_exit_factor: u32,
+    /// Events per minute accepted in one channel; past it, new keys are refused.
+    /// 0: no limit.
+    pub channel_per_min: u32,
+    /// Refuse a text when this many keys sent a nearly identical one in the
+    /// window of the channel. 0: off.
+    pub similar_count: u32,
+    /// Files of patterns (regular expressions, one per line, `#` for comments)
+    /// refused in the content and in the nickname (`n` tag). Not set: none.
+    pub content_patterns: Option<String>,
+    pub nickname_patterns: Option<String>,
+    /// Days a key is remembered after its last event.
+    pub key_memory_days: u64,
+    /// Most keys remembered.
+    pub max_keys: usize,
+    /// File of the key ages, in the data folder unless absolute. Empty: none.
+    pub key_memory_file: Option<String>,
+    /// Largest `min_key_age` a subscription may ask, in seconds.
+    pub min_key_age_max: u64,
+}
+
+impl Default for Flood {
+    fn default() -> Self {
+        Flood {
+            enabled: true,
+            pow_by_kind: std::collections::HashMap::new(),
+            known_after_seconds: 600,
+            window_seconds: 300,
+            new_keys: 20,
+            new_key_pow: 20,
+            flood_new_keys_per_min: 6,
+            key_per_min: 0,
+            key_burst: 10,
+            ip_per_min: 0,
+            net_per_min: 0,
+            tor_exit_list: None,
+            tor_exit_factor: 10,
+            channel_per_min: 300,
+            similar_count: 0,
+            content_patterns: None,
+            nickname_patterns: None,
+            key_memory_days: 30,
+            max_keys: 1_000_000,
+            key_memory_file: None,
+            min_key_age_max: 86_400,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,6 +366,7 @@ pub struct Settings {
     pub logging: Logging,
     pub observation: Observation,
     pub nip29: Nip29,
+    pub flood: Flood,
     /// The configuration file it was read from, read again on SIGHUP.
     #[serde(skip)]
     pub config_file: Option<String>,
@@ -586,7 +676,11 @@ impl Default for Settings {
                 creators: None,
                 max_age_seconds: 3600,
                 import_window_seconds: 600,
+                delete_after_days: 10,
+                presence_days: 10,
+                presence_calls: 3,
             },
+            flood: Flood::default(),
             config_file: None,
         }
     }
