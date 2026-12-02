@@ -282,8 +282,7 @@ impl Subscription {
     #[must_use]
     pub fn interested_in_stored_event(&self, event: &Event) -> bool {
         self.filters.iter().any(|f| {
-            f.interested_in_event_ignoring_flood(event)
-                && f.flood_match(event, Some(event.created_at))
+            f.interested_in_event_ignoring_flood(event) && f.flood_match(event, Some(event.created_at))
         })
     }
 
