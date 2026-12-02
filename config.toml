@@ -4,6 +4,11 @@
 # The advertised URL for the Nostr websocket.
 relay_url = "wss://nostr.example.com/"
 
+# Other addresses of the same relay (another name behind the HTTPS front). NIP-42
+# accepts an AUTH for any of them; NIP-11 gives the one the client asked for.
+# SIGHUP applies a change at once.
+#relay_aliases = ["wss://nostr.example.net/"]
+
 # Relay information for clients.  Put your unique server name here.
 name = "nostr-rs-relay"
 
@@ -132,6 +137,12 @@ port = 8080
 # Examples for common proxies, cloudflare:
 #remote_ip_header = "x-forwarded-for"
 #remote_ip_header = "cf-connecting-ip"
+
+# Addresses of the HTTPS front, comma-separated (IPv4 or IPv6): only from them is
+# remote_ip_header read (its last address); from any other address, the relay uses
+# the address of the connection. "*" or not set: from any address. SIGHUP applies a
+# change at once.
+#trusted_proxy = "192.0.2.10,2001:db8::10"
 
 # Websocket ping interval in seconds, defaults to 5 minutes
 #ping_interval = 300
