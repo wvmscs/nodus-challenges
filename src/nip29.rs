@@ -444,6 +444,13 @@ impl State {
         if reader.is_some_and(|r| g.is_member(r) || r == self.relay_pk) {
             return true;
         }
+        // A user reads its own addition and removal, also once removed: without it, a
+        // removed member never learns it.
+        if (ev.kind == KIND_PUT_USER || ev.kind == KIND_REMOVE_USER)
+            && reader.is_some_and(|r| tag_values(ev, "p").any(|p| p == r))
+        {
+            return true;
+        }
         if ev.kind == KIND_GROUP_METADATA {
             !g.hidden
         } else {
@@ -1002,6 +1009,36 @@ mod tests {
         assert!(s.can_read(&meta, None));
         let members = ev("s2", RELAY, KIND_GROUP_MEMBERS, 1002, &[&["d", "srv"]]);
         assert!(!s.can_read(&members, None));
+    }
+
+    #[test]
+    fn a_removed_member_reads_its_own_removal() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        let add = ev(
+            "a1",
+            ALICE,
+            KIND_PUT_USER,
+            1002,
+            &[&["h", "srv"], &["p", BOB]],
+        );
+        admit(&mut s, &add, 1002).unwrap();
+        let remove = ev(
+            "r1",
+            ALICE,
+            KIND_REMOVE_USER,
+            1003,
+            &[&["h", "srv"], &["p", BOB]],
+        );
+        admit(&mut s, &remove, 1003).unwrap();
+        assert!(!s.group("srv").unwrap().is_member(BOB));
+        assert!(s.can_read(&remove, Some(BOB)));
+        assert!(!s.can_read(&remove, Some(CAROL)));
+        assert!(!s.can_read(&remove, None));
+        // Nothing else of the group.
+        let msg = ev("m1", ALICE, 9, 1004, &[&["h", "srv"]]);
+        admit(&mut s, &msg, 1004).unwrap();
+        assert!(!s.can_read(&msg, Some(BOB)));
     }
 
     #[test]
