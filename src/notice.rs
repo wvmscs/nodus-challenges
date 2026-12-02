@@ -32,9 +32,7 @@ impl EventResultStatus {
             | Self::RateLimited
             | Self::Error
             | Self::Restricted
-            | Self::Pow => {
-                false
-            }
+            | Self::Pow => false,
         }
     }
 

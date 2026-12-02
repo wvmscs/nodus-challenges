@@ -407,6 +407,15 @@ impl State {
                     Err("restricted: moderators only".into())
                 }
             }
+            KIND_DELETE_GROUP
+                if keep_admin
+                    && g.parent.is_none()
+                    && ev.pubkey != self.relay_pk
+                    && g.admins_left(&[ev.pubkey.as_str()]) > 0 =>
+            {
+                // Only the last admin deletes a group (a channel follows its server).
+                Err("restricted: other admins remain: only the last admin deletes the group".into())
+            }
             k if (KIND_PUT_USER..=9020).contains(&k) => {
                 if power >= Power::Admin {
                     Ok(())
@@ -1351,6 +1360,15 @@ mod tests {
         assert!(!g.is_admin(ALICE) && g.is_member(ALICE) && g.is_admin(BOB));
         // A plain member may not strip an admin.
         assert!(admit(&mut s, &put("p5", ALICE, 1005, &["p", BOB]), 1005).is_err());
+        // With two admins, nobody deletes the group; the last admin does.
+        admit(&mut s, &put("p6", BOB, 1006, &["p", ALICE, "admin"]), 1006).unwrap();
+        let del = ev("d1", BOB, KIND_DELETE_GROUP, 1007, &[&["h", "srv"]]);
+        assert!(admit(&mut s, &del, 1007)
+            .unwrap_err()
+            .contains("last admin"));
+        admit(&mut s, &put("p7", BOB, 1008, &["p", ALICE]), 1008).unwrap();
+        let del = ev("d2", BOB, KIND_DELETE_GROUP, 1009, &[&["h", "srv"]]);
+        assert!(admit(&mut s, &del, 1009).is_ok());
     }
 
     #[test]
