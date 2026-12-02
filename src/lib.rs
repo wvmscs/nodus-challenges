@@ -6,6 +6,7 @@ pub mod db;
 pub mod delegation;
 pub mod error;
 pub mod event;
+pub mod front;
 pub mod info;
 pub mod keys;
 pub mod listen;
