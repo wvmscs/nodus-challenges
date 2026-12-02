@@ -508,3 +508,8 @@ limit_scrapers = false
 # Largest `min_key_age` (seconds) a subscription may ask (filter fields
 # `min_key_age` and `min_pow`, see docs/flood-control.md).
 #min_key_age_max = 86400
+
+# Most channels followed at the same time. When full, the quietest channels
+# not in flood state are forgotten first; if all are in flood state, a new
+# channel is treated as flooded (new keys need `new_key_pow`).
+#max_channels = 100000

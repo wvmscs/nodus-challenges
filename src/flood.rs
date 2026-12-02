@@ -151,6 +151,7 @@ struct Cfg {
     key_memory: u64,
     max_keys: usize,
     min_key_age_max: u64,
+    max_channels: usize,
 }
 
 struct State {
@@ -218,6 +219,7 @@ fn resolve(f: &Flood, min_pow: Option<usize>) -> Cfg {
         key_memory: f.key_memory_days.max(1) * 86_400,
         max_keys: f.max_keys.max(1000),
         min_key_age_max: f.min_key_age_max,
+        max_channels: f.max_channels.max(1000),
     }
 }
 
@@ -615,8 +617,22 @@ impl State {
             });
         }
 
-        // R2, R6, R8: the channel.
-        if let Some(name) = channel_of(event) {
+        // R2, R6, R8: the channel. When the table of channels is full of
+        // flooded channels, a new channel is treated as flooded, untracked.
+        let channel = match channel_of(event) {
+            Some(name) if self.make_room_for(&name, now) => Some(name),
+            Some(_) => {
+                if !known && pow < c.new_key_pow {
+                    return Err(Refusal::Pow {
+                        bits: c.new_key_pow,
+                        flood: true,
+                    });
+                }
+                None
+            }
+            None => None,
+        };
+        if let Some(name) = channel {
             let ch = self
                 .channels
                 .entry(name.clone())
@@ -641,6 +657,10 @@ impl State {
             let was_flood = now < ch.flood_until;
             if !known && !ch.new_keys.iter().any(|(_, k)| *k == pk) {
                 ch.new_keys.push_back((now, pk));
+                // Bounded: only the count up to the threshold matters.
+                if ch.new_keys.len() > (c.new_keys * 4).max(64) {
+                    ch.new_keys.pop_front();
+                }
                 if c.new_keys > 0 && ch.new_keys.len() >= c.new_keys {
                     ch.flood_until = now + c.window;
                 }
@@ -709,6 +729,34 @@ impl State {
             .or_insert(KeyRec { first: t, last: t });
         self.dirty = true;
         Ok(())
+    }
+
+    /// True when `name` is followed or can be: when the table is full, the
+    /// quietest channels not in flood state are forgotten (a tenth of the table).
+    fn make_room_for(&mut self, name: &str, now: f64) -> bool {
+        let max = self.cfg.max_channels;
+        if self.channels.len() < max || self.channels.contains_key(name) {
+            return true;
+        }
+        let mut quiet: Vec<(f64, String)> = self
+            .channels
+            .iter()
+            .filter(|(_, ch)| now >= ch.flood_until)
+            .map(|(n, ch)| (ch.last, n.clone()))
+            .collect();
+        quiet.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let excess = self.channels.len() + 1 - max * 9 / 10;
+        let forgotten = quiet.len().min(excess);
+        for (_, n) in quiet.into_iter().take(excess) {
+            self.channels.remove(&n);
+        }
+        if forgotten > 0 {
+            warn!(
+                "flood: {} channels followed (max_channels); {} quiet ones forgotten",
+                max, forgotten
+            );
+        }
+        self.channels.len() < max
     }
 
     fn flood_channels(&self, now: f64) -> usize {
@@ -837,6 +885,71 @@ mod tests {
             sig: String::new(),
             tagidx: None,
         }
+    }
+
+    fn ev_in(key: u16, zeros: usize, target: Option<u32>, cell: &str) -> Event {
+        let mut e = ev(key, zeros, target, "hello");
+        e.tags[0][1] = cell.to_owned();
+        e
+    }
+
+    #[test]
+    fn channels_are_bounded() {
+        let mut f = cfg();
+        f.max_channels = 1000;
+        let mut s = state_with(&f);
+        for i in 0..5000u16 {
+            let _ = s.check(&ev_in(1, 0, None, &format!("c{i}")), "192.0.2.1", 1.0);
+            assert!(s.channels.len() <= 1000);
+        }
+    }
+
+    #[test]
+    fn flooded_channel_is_not_forgotten() {
+        let mut f = cfg();
+        f.max_channels = 1000;
+        let mut s = state_with(&f);
+        for k in 0..20u16 {
+            let _ = s.check(&ev_in(100 + k, 0, None, "u0"), "192.0.2.1", 10.0);
+        }
+        assert_eq!(s.flood_channels(11.0), 1);
+        for i in 0..3000u16 {
+            let _ = s.check(&ev_in(1, 0, None, &format!("c{i}")), "192.0.2.1", 12.0);
+        }
+        assert!(s.channels.contains_key("g:u0"));
+        assert!(matches!(
+            s.check(&ev_in(9000, 0, None, "u0"), "192.0.2.1", 13.0),
+            Err(Refusal::Pow { flood: true, .. })
+        ));
+    }
+
+    #[test]
+    fn table_full_of_floods_treats_new_channel_as_flooded() {
+        let mut f = cfg();
+        f.max_channels = 1000;
+        f.new_keys = 1;
+        let mut s = state_with(&f);
+        for i in 0..1000u16 {
+            let _ = s.check(&ev_in(100 + i, 0, None, &format!("c{i}")), "192.0.2.1", 1.0);
+        }
+        assert_eq!(s.flood_channels(2.0), 1000);
+        assert!(matches!(
+            s.check(&ev_in(5000, 0, None, "new"), "192.0.2.1", 2.0),
+            Err(Refusal::Pow { flood: true, .. })
+        ));
+        assert!(s
+            .check(&ev_in(5001, 5, Some(20), "new"), "192.0.2.1", 2.0)
+            .is_ok());
+        assert_eq!(s.channels.len(), 1000);
+    }
+
+    #[test]
+    fn new_keys_of_a_channel_are_bounded() {
+        let mut s = state_with(&cfg());
+        for k in 0..2000u16 {
+            let _ = s.check(&ev_in(100 + k, 0, None, "u0"), "192.0.2.1", 10.0);
+        }
+        assert!(s.channels["g:u0"].new_keys.len() <= 80);
     }
 
     #[test]
