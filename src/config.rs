@@ -319,6 +319,9 @@ pub struct Flood {
     pub key_memory_file: Option<String>,
     /// Largest `min_key_age` a subscription may ask, in seconds.
     pub min_key_age_max: u64,
+    /// Most channels followed at the same time. When full, the quietest
+    /// channels not in flood state are forgotten first.
+    pub max_channels: usize,
 }
 
 impl Default for Flood {
@@ -345,6 +348,7 @@ impl Default for Flood {
             max_keys: 1_000_000,
             key_memory_file: None,
             min_key_age_max: 86_400,
+            max_channels: 100_000,
         }
     }
 }

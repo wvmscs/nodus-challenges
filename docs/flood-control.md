@@ -66,6 +66,13 @@ Kept in `flood-keys.bin` in the data folder (`key_memory_file`), written every f
 minutes and at shutdown, read at start: a restart does not make every user new again.
 One record per key: the key, the first and the last time (48 bytes).
 
+## Channels followed
+
+The relay follows at most `max_channels` channels at the same time (default 100,000).
+When the table is full, it forgets the quietest channels that are not in flood state, a
+tenth of the table at a time. If every channel is in flood state, a new channel is
+treated as flooded without being followed: a new key needs `new_key_pow` bits.
+
 ## Metrics
 
 `nostr_flood_refused_total{reason}` (`pow`, `new_key_pow`, `new_keys`, `key`, `ip`, `net`,
