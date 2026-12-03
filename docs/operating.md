@@ -85,7 +85,17 @@ best-effort anyway. `log_content = false` makes the records much smaller.
 
 ## Recommendations and estimates
 
-Not measured yet on our relays; the supervision will give the figures.
+Measured on 2026-12-03 on our test relay relay002 (observation on), 10 minutes, one
+sample every 15 s:
+
+| Memory | Processor | Network | Disk |
+| --- | --- | --- | --- |
+| 135 MB | 0.7 % of one core | sent 64 MB/h, received 9 MB/h | 5.5 GB; grows 474 MB/day (base and observation records) |
+
+The disk growth is extrapolated from 10 minutes; the network counts only the TCP
+connections open at the start and the end of the measure. Without observation, the disk
+grows only with the stored events.
+
 
 - Disk: grows with the stored events (`nostr_db_bytes` follows it). Nostr events compress
   about 4:1 in a backup.
