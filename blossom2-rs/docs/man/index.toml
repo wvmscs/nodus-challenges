@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The manual of blossom2-rs: its languages and its pages, read by nodus-man.
+
+source = "NodusRetis"
+
+[[language]]
+code = "en"
+manual = "NodusRetis manual"
+name_section = "NAME"
+
+[[language]]
+code = "fr"
+manual = "Manuel de NodusRetis"
+name_section = "NOM"
+
+[[page]]
+name = "blossom2-rs"

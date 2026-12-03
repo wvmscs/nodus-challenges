@@ -3,11 +3,7 @@ SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# nostr-rs-relay(1)
-
-## NAME
-
-nostr-rs-relay - Nostr relay of NodusRetis
+# nostr-rs-relay - Nostr relay of NodusRetis
 
 ## SYNOPSIS
 
@@ -25,35 +21,23 @@ Ephemeral events are forwarded and never stored. Every setting is in the setting
 
 ## COMMANDS
 
-`key generate`
-: Make a key pair and show it (nsec, npub, hex). Nothing is kept.
-
-`key show` *key*
-: Show a public key (npub or hex) in both forms.
+- `key generate`: Make a key pair and show it (nsec, npub, hex). Nothing is kept.
+- `key show` *key*: Show a public key (npub or hex) in both forms.
 
 ## OPTIONS
 
-`-c`, `--config` *file*
-: Settings file. Default: `config.toml` in the current folder.
-
-`-d`, `--db` *directory*
-: Folder of the database; replaces `[database] data_directory`.
+- `-c`, `--config` *file*: Settings file. Default: `config.toml` in the current folder.
+- `-d`, `--db` *directory*: Folder of the database; replaces `[database] data_directory`.
 
 ## FILES
 
-`config.toml`
-: Settings: listening endpoints, limits, flood control, metrics, logging.
-
-*data_directory*`/nostr.db`
-: The events (SQLite), with its `-wal` and `-shm` files.
+- `config.toml`: Settings: listening endpoints, limits, flood control, metrics, logging.
+- `<data_directory>/nostr.db`: The events (SQLite), with its `-wal` and `-shm` files.
 
 ## EXAMPLES
 
-`nostr-rs-relay --config /etc/relay/config.toml`
-: Run the relay with its settings.
-
-`sqlite3 -readonly nostr.db ".backup backup.db"`
-: Back the base up while the relay runs.
+- `nostr-rs-relay --config /etc/relay/config.toml`: Run the relay with its settings.
+- `sqlite3 -readonly nostr.db ".backup backup.db"`: Back the base up while the relay runs.
 
 ## SEE ALSO
 
