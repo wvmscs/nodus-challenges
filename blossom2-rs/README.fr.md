@@ -36,6 +36,60 @@ contenu. Version de référence : [`README.md`](README.md).
   `blossom2-rs metrics`) ; `blossom2-rs check` (HEALTHCHECK) et `./conformite.sh`.
 - Chaque blocage, déblocage et quarantaine est journalisé.
 
+## Exploitation
+
+### Entrées
+
+Seulement les requêtes des clients : dépôt (BUD-02), lecture (BUD-01), « prendrais-tu
+ce fichier ? » (BUD-06), liste et effacement par le déposant (BUD-12, BUD-02). Le serveur
+ne va rien chercher lui-même (pas de `/mirror`). Il lit ses réglages sur la ligne de
+commande ou dans l'environnement, et le fichier `listen` du dossier des fichiers.
+
+### Données gardées et mises à jour
+
+- Les fichiers, chiffrés par les nœuds B2, dans `<data>/`, nommés par leur SHA-256 : à
+  chaque dépôt et effacement.
+- Le registre (qui a déposé quel fichier, quand, depuis quelle adresse) :
+  `<data>/register.sqlite`, à chaque dépôt, effacement, blocage et quarantaine.
+- Les fichiers en quarantaine : `<data>/quarantine/`.
+- Les écoutes réglées en marche : `<data>/listen`.
+
+### Métriques
+
+OpenMetrics sur `BLOSSOM2_METRICS_LISTEN` seulement (voir plus haut) : espace,
+listes de l'hébergeur, compteurs, durée des requêtes, état, version. Liste des noms :
+[README.md](README.md).
+
+### Manuel
+
+Ce README, `blossom2-rs --help` et la page man
+[`docs/man/blossom2-rs.fr.md`](docs/man/blossom2-rs.fr.md).
+
+### Gestion des données
+
+- Rétention : un fichier est gardé `BLOSSOM2_KEEP_DAYS` (14 jours), puis effacé, jamais
+  avant. La vérification passe toutes les heures. Une ligne du registre est gardée
+  `BLOSSOM2_REGISTER_DAYS` (365 jours), même après son fichier. Un fichier en quarantaine
+  reste jusqu'à ce que l'hébergeur le retire.
+- Purge : le déposant efface ses fichiers ; l'hébergeur bloque une clé ou met un fichier
+  en quarantaine. Effacer le dossier des fichiers efface tout, registre compris.
+- Dédoublonnage : un fichier est rangé une fois, par son SHA-256, quel que soit le déposant.
+- Formats : les octets tels que déposés (chiffrés par le nœud) ; SQLite pour le registre ;
+  texte OpenMetrics pour les métriques.
+
+### Recommandations et estimations
+
+Estimations tirées des réglages, pas encore mesurées :
+
+- Disque : au plus `BLOSSOM2_MAX_TOTAL_GB` (50 Go) pour les fichiers, plus le registre,
+  environ une ligne par dépôt, gardée un an.
+- Réseau : ce que les clients déposent et lisent, 32 Mio au plus par fichier. Chaque dépôt
+  coûte une preuve de travail au client, ce qui limite le débit.
+- Processeur : un SHA-256 par fichier déposé ; vérifier une preuve de travail coûte peu.
+- Mémoire : à mesurer sur la supervision.
+- Le placer derrière le frontal HTTPS de la machine, en écoute sur la boucle locale ou un
+  socket Unix ; n'activer les métriques que sur une écoute lue par la supervision.
+
 ## Installation (Docker rootless, jamais root)
 
 ```sh

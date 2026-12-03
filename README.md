@@ -134,6 +134,9 @@ You now have a running relay, on port `8080`.  Use a `nostr` client or
 
 ## Configuration
 
+Operating the relay over time (inputs, data kept, metrics, retention, estimates):
+[`docs/operating.md`](docs/operating.md).
+
 The sample [`config.toml`](config.toml) file demonstrates the
 configuration available to the relay.  This file is optional, but may
 be mounted into a docker container like so:
