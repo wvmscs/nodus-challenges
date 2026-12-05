@@ -76,6 +76,59 @@ docker exec blossom2 blossom2-rs blocked
   `BLOSSOM2_TRUSTED_PROXY` (`*` = any; `install.sh` puts `*`, the port being published on the loopback by
   default).
 
+## Operating
+
+### Inputs
+
+Only the requests of the clients: upload (BUD-02), get (BUD-01), « would you take this
+file? » (BUD-06), list and delete by the depositor (BUD-12, BUD-02). The server fetches
+nothing by itself (no `/mirror`). It reads its settings from the command line or the
+environment, and the file `listen` of the folder of the files.
+
+### Data kept and updates
+
+| Data | Where | Updated |
+| --- | --- | --- |
+| Files, encrypted by the B2 nodes | `<data>/`, named by their SHA-256 | At each upload and deletion. |
+| Register: who put which file, when, from which address | `<data>/register.sqlite` | At each upload, deletion, block and quarantine. |
+| Files in quarantine | `<data>/quarantine/` | When the host puts a file there. |
+| Listening endpoints set while running | `<data>/listen` | At `blossom2-rs listen`. |
+
+### Metrics
+
+See « Metrics » above: space, host lists, counters, request duration, state, build,
+on `BLOSSOM2_METRICS_LISTEN` only.
+
+### Manual
+
+This README, `blossom2-rs --help`, and the man page
+[`docs/man/blossom2-rs.md`](docs/man/blossom2-rs.md).
+
+### Data management
+
+- Retention: a file is kept `BLOSSOM2_KEEP_DAYS` (14 days), then deleted, never earlier.
+  The check runs every hour. A line of the register is kept `BLOSSOM2_REGISTER_DAYS`
+  (365 days), also after its file goes. A file in quarantine stays until the host
+  removes it.
+- Purge: the depositor deletes their own files; the host blocks a key or puts a file in
+  quarantine. Deleting the folder of the files deletes everything, register included.
+- Deduplication: a file is stored once, by its SHA-256, whoever puts it.
+- Formats: the bytes as uploaded (encrypted by the node); SQLite for the register;
+  OpenMetrics text for the metrics.
+
+### Recommendations and estimates
+
+Estimates from the settings, not measured yet:
+
+- Disk: at most `BLOSSOM2_MAX_TOTAL_GB` (50 GB) for the files, plus the register, about
+  one line per upload, kept a year.
+- Network: what the clients upload and download, up to 32 MiB per file. Every upload
+  costs the client a proof of work, which limits the rate.
+- Processor: one SHA-256 of each file at upload; checking a proof of work costs little.
+- Memory: to measure on the supervision.
+- Put it behind the HTTPS front of the machine, listening on the loopback or a Unix
+  socket; turn the metrics on only on an endpoint read by the supervision.
+
 ## Install (Docker rootless, never root)
 
 On any machine with Docker rootless for the account of the service:
