@@ -82,6 +82,15 @@ enum Power {
     Admin,
 }
 
+/// An invite code of a group.
+#[derive(Debug, Clone, Default)]
+struct Invite {
+    /// The 9009 event that made it: deleting that event (9005) withdraws the code.
+    event: String,
+    /// It serves until it is withdrawn (tag `reusable`, B2), not once.
+    reusable: bool,
+}
+
 /// One group and its state.
 #[derive(Debug, Clone, Default)]
 pub struct Group {
@@ -101,7 +110,9 @@ pub struct Group {
     pub admins: BTreeMap<String, Vec<String>>,
     /// Members (hex key). Admins are members too.
     pub members: BTreeSet<String>,
-    invites: HashSet<String>,
+    /// Invite codes: code → the event that made it, and whether it serves until it is
+    /// deleted (tag `reusable`, B2) instead of once.
+    invites: HashMap<String, Invite>,
     recent: VecDeque<String>,
     /// While importing a group moved from another relay, late events are
     /// accepted until this time.
@@ -377,8 +388,12 @@ impl State {
                 if g.is_member(&ev.pubkey) {
                     return Err("duplicate: already a member".into());
                 }
-                if g.closed && !tag_values(ev, "code").any(|c| g.invites.contains(c)) {
-                    return Err("restricted: this group needs an invite code".into());
+                if g.closed && !tag_values(ev, "code").any(|c| g.invites.contains_key(c)) {
+                    return Err(
+                        "restricted: this group needs a valid invite code (this one was used, \
+                         or withdrawn by an admin)"
+                            .into(),
+                    );
                 }
                 Ok(())
             }
@@ -579,17 +594,29 @@ impl State {
             }
             KIND_DELETE_EVENT => {
                 out.hide = tag_values(ev, "e").map(str::to_owned).collect();
+                // Deleting the event of an invite code withdraws the code.
+                g.invites.retain(|_, i| !out.hide.contains(&i.event));
             }
             KIND_CREATE_INVITE => {
+                let reusable = ev
+                    .tags
+                    .iter()
+                    .any(|t| t.first().map(String::as_str) == Some("reusable"));
                 for c in tag_values(ev, "code") {
-                    g.invites.insert(c.to_owned());
+                    g.invites.insert(
+                        c.to_owned(),
+                        Invite {
+                            event: ev.id.clone(),
+                            reusable,
+                        },
+                    );
                 }
             }
             KIND_JOIN => {
                 if g.closed {
-                    // An invite code is used once.
+                    // An invite code is used once, unless it is reusable.
                     let used: Vec<String> = tag_values(ev, "code")
-                        .filter(|c| g.invites.contains(*c))
+                        .filter(|c| g.invites.get(*c).is_some_and(|i| !i.reusable))
                         .map(str::to_owned)
                         .collect();
                     if let Some(c) = used.first() {
@@ -1385,6 +1412,7 @@ mod tests {
     const ALICE: &str = "aa";
     const BOB: &str = "bb";
     const CAROL: &str = "cc";
+    const DAVE: &str = "dd";
 
     fn cfg() -> Nip29Config {
         Nip29Config {
@@ -1684,6 +1712,43 @@ mod tests {
             &[&["h", "srv"], &["code", "xyz"]],
         );
         assert!(s.check(&join2, Some(1005)).is_err());
+    }
+
+    #[test]
+    fn a_reusable_invite_code_serves_until_it_is_deleted() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        let inv = ev(
+            "i1",
+            ALICE,
+            KIND_CREATE_INVITE,
+            1003,
+            &[&["h", "srv"], &["code", "xyz"], &["reusable"]],
+        );
+        admit(&mut s, &inv, 1003).unwrap();
+        for (id, who, at) in [("j1", BOB, 1004), ("j2", CAROL, 1005)] {
+            let join = ev(id, who, KIND_JOIN, at, &[&["h", "srv"], &["code", "xyz"]]);
+            admit(&mut s, &join, at).unwrap();
+            assert!(s.group("srv").unwrap().is_member(who));
+        }
+        // An admin deletes the code's event: the code lets nobody in any more.
+        let del = ev(
+            "d1",
+            ALICE,
+            KIND_DELETE_EVENT,
+            1006,
+            &[&["h", "srv"], &["e", "i1"]],
+        );
+        admit(&mut s, &del, 1006).unwrap();
+        let join = ev(
+            "j3",
+            DAVE,
+            KIND_JOIN,
+            1007,
+            &[&["h", "srv"], &["code", "xyz"]],
+        );
+        let err = s.check(&join, Some(1007)).unwrap_err();
+        assert!(err.starts_with("restricted"), "{err}");
     }
 
     #[test]
