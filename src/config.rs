@@ -436,9 +436,12 @@ impl Settings {
         let from_file = Self::new_from_default(&default_settings, config_file_name);
         match from_file {
             Err(e) => {
-                // pass up the parse error if the config file was specified,
-                // otherwise use the default config (with a warning).
-                if config_file_name.is_some() {
+                // pass up the parse error if the config file was specified, or if
+                // `config.toml` exists but cannot be read: a relay must never run on the
+                // default settings while its operator believes it runs on theirs.
+                // Only when there is no file at all, use the default config (with a
+                // warning).
+                if config_file_name.is_some() || std::path::Path::new("config.toml").exists() {
                     Err(e)
                 } else {
                     eprintln!("Error reading config file ({:?})", e);
