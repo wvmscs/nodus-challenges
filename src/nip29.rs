@@ -113,6 +113,9 @@ pub struct Group {
     pub deleted_at: Option<u64>,
     /// When an admin was last present (s).
     pub admin_seen: u64,
+    /// When each admin was last present (s): another admin takes its role or removes
+    /// it only after `presence_days` of absence.
+    pub admins_seen: BTreeMap<String, u64>,
     /// Calls to the admins since then, and when the last one was made.
     pub calls: u32,
     pub last_call: u64,
@@ -127,6 +130,18 @@ impl Group {
         self.admins
             .get(pk)
             .is_some_and(|roles| roles.iter().any(|r| r == "admin"))
+    }
+
+    /// Notes that `pk` is present at `at`.
+    fn saw(&mut self, pk: &str, at: u64) {
+        let e = self.admins_seen.entry(pk.to_owned()).or_insert(0);
+        *e = (*e).max(at);
+    }
+
+    /// True if the admin `pk` showed nothing for `period` (s) at `now`.
+    fn is_absent(&self, pk: &str, now: u64, period: u64) -> bool {
+        let seen = self.admins_seen.get(pk).copied().unwrap_or(0);
+        now >= seen.saturating_add(period)
     }
 
     /// The admins (role `admin`) left once `gone` lose the role.
@@ -245,6 +260,33 @@ impl State {
         self.delete_after = cfg.delete_after_days.saturating_mul(86_400);
         self.presence = cfg.presence_days.saturating_mul(86_400);
         self.presence_calls = cfg.presence_calls;
+    }
+
+    /// Absence after which another admin may take an admin's role or remove it (s):
+    /// `presence_days`, or 10 days when the calls are off.
+    fn absent_after(&self) -> u64 {
+        if self.presence > 0 {
+            self.presence
+        } else {
+            10 * 86_400
+        }
+    }
+
+    /// In a server's group, another admin loses its role or is removed only when it is
+    /// absent; an admin may always give up its own role (not the last admin).
+    fn check_absent(&self, g: &Group, by: &str, targets: &[&str], now: u64) -> Result<(), String> {
+        if g.parent.is_some() || by == self.relay_pk {
+            return Ok(());
+        }
+        if targets
+            .iter()
+            .filter(|t| **t != by && g.is_admin(t))
+            .all(|t| g.is_absent(t, now, self.absent_after()))
+        {
+            Ok(())
+        } else {
+            Err("restricted: this admin is present: only itself, or another admin after its absence, takes its role".into())
+        }
     }
 
     #[must_use]
@@ -369,6 +411,9 @@ impl State {
                 if keep_admin && !stripped.is_empty() && g.admins_left(&stripped) == 0 {
                     return Err("restricted: a group keeps at least one admin".into());
                 }
+                if let Some(now) = now {
+                    self.check_absent(g, &ev.pubkey, &stripped, now)?;
+                }
                 let need = if gives_roles || !stripped.is_empty() {
                     Power::Admin
                 } else {
@@ -387,6 +432,9 @@ impl State {
                     && g.admins_left(&removed) == 0
                 {
                     return Err("restricted: a group keeps at least one admin".into());
+                }
+                if let Some(now) = now {
+                    self.check_absent(g, &ev.pubkey, &removed, now)?;
                 }
                 let removes_admin = tag_values(ev, "p").any(|p| g.admins.contains_key(p));
                 let need = if removes_admin {
@@ -459,6 +507,7 @@ impl State {
             set_flags(&mut g, ev);
             g.admins.insert(ev.pubkey.clone(), vec!["admin".into()]);
             g.members.insert(ev.pubkey.clone());
+            g.saw(&ev.pubkey, now.unwrap_or(ev.created_at));
             if let Some(now) = now {
                 if ev.created_at.saturating_add(self.max_age) < now {
                     g.import_until = Some(now + self.import_window);
@@ -485,12 +534,21 @@ impl State {
         let Some(g) = self.groups.get_mut(&gid) else {
             return out;
         };
+        let at = now.unwrap_or(ev.created_at);
+        // An admin who writes in its group is present (also on the replay).
+        if g.is_admin(&ev.pubkey) {
+            g.saw(&ev.pubkey, at);
+        }
         match ev.kind {
             KIND_PUT_USER => {
                 for t in ev.tags.iter().filter(|t| t.len() >= 2 && t[0] == "p") {
                     g.members.insert(t[1].clone());
                     let roles: Vec<String> =
                         t[2..].iter().filter(|r| !r.is_empty()).cloned().collect();
+                    if roles.iter().any(|r| r == "admin") && !g.is_admin(&t[1]) {
+                        // A new admin counts as present from now.
+                        g.saw(&t[1], at);
+                    }
                     if roles.is_empty() {
                         g.admins.remove(&t[1]);
                     } else {
@@ -566,6 +624,7 @@ impl State {
         for g in self.groups.values_mut() {
             if g.deleted_at.is_none() && g.is_admin(pk) {
                 g.admin_seen = g.admin_seen.max(now);
+                g.saw(pk, now);
                 g.calls = 0;
             }
         }
@@ -887,6 +946,9 @@ struct SavedPresence {
     seen: u64,
     calls: u32,
     last_call: u64,
+    /// When each admin was last present.
+    #[serde(default)]
+    admins: BTreeMap<String, u64>,
 }
 
 /// Reads the presence of the admins after the replay. A group not in the file starts
@@ -903,8 +965,17 @@ fn load_presence(s: &mut State, now: u64) {
                 g.admin_seen = p.seen;
                 g.calls = p.calls;
                 g.last_call = p.last_call;
+                for (pk, at) in &p.admins {
+                    g.saw(pk, *at);
+                }
             }
-            None => g.admin_seen = now,
+            None => {
+                g.admin_seen = now;
+                let admins: Vec<String> = g.admins.keys().cloned().collect();
+                for pk in admins {
+                    g.saw(&pk, now);
+                }
+            }
         }
     }
 }
@@ -924,6 +995,7 @@ fn save_presence(s: &State) {
                     seen: g.admin_seen,
                     calls: g.calls,
                     last_call: g.last_call,
+                    admins: g.admins_seen.clone(),
                 },
             )
         })
@@ -1333,6 +1405,37 @@ mod tests {
     }
 
     #[test]
+    fn a_present_admin_keeps_its_role() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        for (id, who) in [("p1", BOB), ("p2", CAROL)] {
+            admit(&mut s, &put(id, ALICE, 1001, &["p", who, "admin"]), 1001).unwrap();
+        }
+        // Bob is present: Alice can neither take his role nor remove him.
+        let t = 1000 + 5 * DAY;
+        let here = ev("h1", BOB, KIND_ADMIN_PRESENCE, t, &[&["h", "srv"]]);
+        admit(&mut s, &here, t).unwrap();
+        let t = 1000 + 6 * DAY;
+        let strip = put("p3", ALICE, t, &["p", BOB]);
+        assert!(admit(&mut s, &strip, t).unwrap_err().contains("present"));
+        let kick = ev(
+            "r1",
+            ALICE,
+            KIND_REMOVE_USER,
+            t,
+            &[&["h", "srv"], &["p", BOB]],
+        );
+        assert!(admit(&mut s, &kick, t).unwrap_err().contains("present"));
+        // Carol gives up her own role.
+        admit(&mut s, &put("p4", CAROL, t, &["p", CAROL]), t).unwrap();
+        assert!(!s.group("srv").unwrap().is_admin(CAROL));
+        // Ten days after his last presence, Bob is absent: Alice takes his role.
+        let t = 1000 + 15 * DAY;
+        admit(&mut s, &put("p5", ALICE, t, &["p", BOB]), t).unwrap();
+        assert!(!s.group("srv").unwrap().is_admin(BOB));
+    }
+
+    #[test]
     fn a_group_keeps_an_admin() {
         let mut s = State::new(RELAY, &cfg());
         private_group(&mut s);
@@ -1353,9 +1456,10 @@ mod tests {
         assert!(admit(&mut s, &put("p2", ALICE, 1002, &["p", ALICE]), 1002).is_err());
         // The replay of old events does not apply the rule.
         assert!(s.check(&leave, None).is_ok());
-        // With a second admin, the first may go; an addition without the role strips it.
+        // With a second admin, the first may give up its role: an addition without the
+        // role strips it.
         admit(&mut s, &put("p3", ALICE, 1003, &["p", BOB, "admin"]), 1003).unwrap();
-        admit(&mut s, &put("p4", BOB, 1004, &["p", ALICE]), 1004).unwrap();
+        admit(&mut s, &put("p4", ALICE, 1004, &["p", ALICE]), 1004).unwrap();
         let g = s.group("srv").unwrap();
         assert!(!g.is_admin(ALICE) && g.is_member(ALICE) && g.is_admin(BOB));
         // A plain member may not strip an admin.
@@ -1366,7 +1470,7 @@ mod tests {
         assert!(admit(&mut s, &del, 1007)
             .unwrap_err()
             .contains("last admin"));
-        admit(&mut s, &put("p7", BOB, 1008, &["p", ALICE]), 1008).unwrap();
+        admit(&mut s, &put("p7", ALICE, 1008, &["p", ALICE]), 1008).unwrap();
         let del = ev("d2", BOB, KIND_DELETE_GROUP, 1009, &[&["h", "srv"]]);
         assert!(admit(&mut s, &del, 1009).is_ok());
     }
