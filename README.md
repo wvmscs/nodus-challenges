@@ -1,4 +1,35 @@
-# [nostr-rs-relay](https://git.sr.ht/~gheartsfield/nostr-rs-relay)
+# NodusRetis relay and Blossom server
+
+The Nostr relay and the Blossom server of NodusRetis (B2). The relay is a fork of
+[nostr-rs-relay](https://git.sr.ht/~gheartsfield/nostr-rs-relay) (MIT); its upstream
+README follows, [below](#nostr-rs-relay). French version: [`README.fr.md`](README.fr.md).
+
+Images: `ghcr.io/wvmscs/nodusretis-relay` and `ghcr.io/wvmscs/nodusretis-blossom`
+(linux/amd64, linux/arm64). Installation with the compose file of
+[nodusretis-org](https://github.com/wvmscs/nodusretis-org) (`servers/`).
+
+## What this fork adds
+
+| Function | Settings | Document |
+| --- | --- | --- |
+| NIP-29 relay-based groups, NIP-42 authentication to read private groups | `[nip29]`, `[authorization] nip42_auth`, `NIP29_RELAY_SECRET` | [docs/nip29.md](docs/nip29.md) |
+| Flood control: proof of work by kind (NIP-13), age of the keys, limits per address and per network | `[flood]`, `[limits]` | [docs/flood-control.md](docs/flood-control.md) |
+| Ephemeral events (kinds 20000-29999, B2 packets 20420, location channels 20000): forwarded, never stored, with their own rate limit | `[limits] ephemeral_messages_per_sec` | [config.toml](config.toml) |
+| Listening endpoints chosen by the administrator: addresses, names, interfaces, Unix sockets, IPv6 first; applied on SIGHUP, without a restart | `[network] listen`, `RELAY_LISTEN` | [config.toml](config.toml) |
+| Metrics (OpenMetrics) on their own endpoints, off by default | `[network] metrics_listen`, `RELAY_METRICS_LISTEN` | [docs/operating.md](docs/operating.md) |
+| Several names for one relay (NIP-11 `id`, NIP-42 `relay` tag); client address read only from trusted proxies | `[info] relay_aliases`, `[network] trusted_proxy` | [config.toml](config.toml) |
+| Observation of a test relay's traffic (JSON Lines), off by default | `[observation]` | [docs/observation.md](docs/observation.md) |
+| Event admission by an external gRPC server | `[grpc]` | [docs/event-admission.md](docs/event-admission.md) |
+| Key commands: `nostr-rs-relay key generate` (makes a key pair, keeps nothing), `nostr-rs-relay key show <npub or hex>` | — | `nostr-rs-relay key --help` |
+| The image starts as root, gives its data folder to its account, then drops root | `RUN_AS` | [Dockerfile](Dockerfile) |
+| Blossom server (BUD-01, 02, 06) with the B2 rules: encrypted files, proof of work, 14 days | `BLOSSOM2_*` | [blossom2-rs/README.md](blossom2-rs/README.md) |
+
+Operating over time (inputs, data kept, metrics, retention, logs, estimates):
+[docs/operating.md](docs/operating.md).
+
+---
+
+## [nostr-rs-relay](https://git.sr.ht/~gheartsfield/nostr-rs-relay)
 
 This is a [nostr](https://github.com/nostr-protocol/nostr) relay,
 written in Rust.  It currently supports the entire relay protocol, and
@@ -28,15 +59,17 @@ mirrored on [GitHub](https://github.com/scsibug/nostr-rs-relay).
 - [x] NIP-09: [Event Deletion](https://github.com/nostr-protocol/nips/blob/master/09.md)
 - [x] NIP-11: [Relay Information Document](https://github.com/nostr-protocol/nips/blob/master/11.md)
 - [x] NIP-12: [Generic Tag Queries](https://github.com/nostr-protocol/nips/blob/master/12.md)
+- [x] NIP-13: [Proof of Work](https://github.com/nostr-protocol/nips/blob/master/13.md) (_by kind, see docs/flood-control.md_)
 - [x] NIP-15: [End of Stored Events Notice](https://github.com/nostr-protocol/nips/blob/master/15.md)
 - [x] NIP-16: [Event Treatment](https://github.com/nostr-protocol/nips/blob/master/16.md)
 - [x] NIP-20: [Command Results](https://github.com/nostr-protocol/nips/blob/master/20.md)
 - [x] NIP-22: [Event `created_at` limits](https://github.com/nostr-protocol/nips/blob/master/22.md) (_future-dated events only_)
 - [ ] NIP-26: [Event Delegation](https://github.com/nostr-protocol/nips/blob/master/26.md) (_implemented, but currently disabled_)
 - [x] NIP-28: [Public Chat](https://github.com/nostr-protocol/nips/blob/master/28.md)
+- [x] NIP-29: [Relay-based Groups](https://github.com/nostr-protocol/nips/blob/master/29.md) (_see docs/nip29.md_)
 - [x] NIP-33: [Parameterized Replaceable Events](https://github.com/nostr-protocol/nips/blob/master/33.md)
 - [x] NIP-40: [Expiration Timestamp](https://github.com/nostr-protocol/nips/blob/master/40.md)
-- [x] NIP-42: [Authentication of clients to relays](https://github.com/nostr-protocol/nips/blob/master/42.md)
+- [x] NIP-42: [Authentication of clients to relays](https://github.com/nostr-protocol/nips/blob/master/42.md) (_needed to read private NIP-29 groups_)
 - [x] NIP-91: [AND operator for filters](https://github.com/nostr-protocol/nips/pull/1365)
 
 ## Quick Start

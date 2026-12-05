@@ -54,13 +54,48 @@ page.
 - Deduplication: an event is stored once, by its id.
 - Compaction: `auto_vacuum = FULL`; a full `vacuum` rebuilds the base (see
   database-maintenance.md).
-- Formats: SQLite; logs as text; observation records as JSON Lines. The observation log
-  and the log files are not rotated away: delete old ones by hand or with the system's
-  log rotation.
+- Formats: SQLite; logs as text; observation records as JSON Lines.
+
+### Logs and observation records
+
+The relay never deletes a log. Bound them as follows.
+
+| Output | Rotation by the relay | What to do |
+| --- | --- | --- |
+| Standard output (no `[logging] folder_path`) | None | In Docker, the `json-file` options of the compose file (`max-size`, `max-file`) bound it. Under systemd, journald bounds it (`SystemMaxUse`, `MaxRetentionSec` in `journald.conf`). |
+| Log files (`[logging] folder_path`) | A new file each day, `<file_prefix>.YYYY-MM-DD` | Old files stay. Delete them with a daily job, for example `find <folder_path> -name '<file_prefix>.*' -mtime +14 -delete`. |
+| Observation records (`[observation] log_path`) | None; one file, opened once at start-up, in append mode | Rotate with `logrotate` and `copytruncate` (example below). Do not rename the file without `copytruncate`: the relay keeps writing to the renamed file until it restarts. Or stop observation (`enabled = false`) when the campaign ends, then delete the file. |
+
+Example `logrotate` rule for the observation records (daily, 7 compressed copies):
+
+```
+/srv/relay/observation.jsonl {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
+```
+
+`copytruncate` can lose the records written between the copy and the truncation; observation is
+best-effort anyway. `log_content = false` makes the records much smaller.
 
 ## Recommendations and estimates
 
-Not measured yet on our relays; the supervision will give the figures.
+Measured on 2026-12-03 on our test relay relay002 (observation on), 10 minutes, one
+sample every 15 s:
+
+| Memory | Processor | Network | Disk |
+| --- | --- | --- | --- |
+| 135 MB | 0.7 % of one core | sent 64 MB/h, received 9 MB/h | 5.5 GB; grows 474 MB/day (base and observation records) |
+
+The disk growth is extrapolated from 10 minutes; the network counts only the TCP
+connections open at the start and the end of the measure. Without observation, the disk
+grows only with the stored events.
+
 
 - Disk: grows with the stored events (`nostr_db_bytes` follows it). Nostr events compress
   about 4:1 in a backup.
