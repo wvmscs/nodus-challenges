@@ -60,6 +60,23 @@ pub struct Limitation {
     /// Flood control: largest `min_key_age` a subscription may ask.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_key_age_max: Option<u64>,
+
+    /// Notoriety tokens (draft NIP): present when the relay answers TOKEN messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notoriety: Option<NotorietyInfo>,
+}
+
+/// What a client needs before it asks a notoriety token.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct NotorietyInfo {
+    /// Average number of Equi-X solutions of the calculation.
+    pub effort: u32,
+    /// Kinds that tokens cover.
+    pub kinds: Vec<u64>,
+    /// Seconds without an event after which the client presents its token again.
+    pub idle_forget: u64,
+    /// True: an event of a covered kind without a token is refused.
+    pub token_required: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -156,6 +173,12 @@ impl From<Settings> for RelayInfo {
             min_pow_by_kind: flood.as_ref().map(|f| f.0.clone()),
             new_key_pow: flood.as_ref().map(|f| f.1),
             min_key_age_max: flood.as_ref().map(|f| f.2),
+            notoriety: c.notoriety.enabled.then(|| NotorietyInfo {
+                effort: c.notoriety.effort.max(1),
+                kinds: c.notoriety.kinds.clone(),
+                idle_forget: c.notoriety.idle_forget_seconds.max(60),
+                token_required: c.notoriety.without_token == "refuse",
+            }),
         };
 
         let (payment_url, fees) = if p.enabled {
@@ -239,6 +262,7 @@ mod tests {
             min_pow_by_kind: None,
             new_key_pow: Some(20),
             min_key_age_max: None,
+            notoriety: None,
         };
 
         let json = serde_json::to_string(&lim).unwrap();
