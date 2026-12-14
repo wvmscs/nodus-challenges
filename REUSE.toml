@@ -6,7 +6,8 @@
 # written for NodusRetis carry their own SPDX header.
 version = 1
 
-# Unchanged since the fork.
+# Unchanged since the fork. When you change one of these files, move it to the list
+# "Changed for NodusRetis" below (MIT AND GPL-3.0-or-later).
 [[annotations]]
 path = [
     ".build.yml",
