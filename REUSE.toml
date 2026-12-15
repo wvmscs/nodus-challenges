@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This relay is based on nostr-rs-relay, by Greg Heartsfield and its contributors (MIT
+# licence, LICENSE). Files kept from it without a header are listed here. The files
+# written for NodusRetis carry their own SPDX header.
+version = 1
+
+# Unchanged since the fork. When you change one of these files, move it to the list
+# "Changed for NodusRetis" below (MIT AND GPL-3.0-or-later).
+[[annotations]]
+path = [
+    ".build.yml",
+    ".cargo/config.toml",
+    ".gitignore",
+    ".pre-commit-config.yaml",
+    "build.rs",
+    "docs/database-maintenance.md",
+    "docs/grpc-extensions.md",
+    "docs/pay-to-relay.md",
+    "docs/reverse-proxy.md",
+    "docs/run-as-linux-system-process.md",
+    "docs/user-verification-nip05.md",
+    "examples/nauthz/Cargo.lock",
+    "examples/nauthz/Cargo.toml",
+    "examples/nauthz/build.rs",
+    "examples/nauthz/src/main.rs",
+    "flake.lock",
+    "flake.nix",
+    "proto/nauthz.proto",
+    "rustfmt.toml",
+    "src/bin/bulkloader.rs",
+    "src/close.rs",
+    "src/delegation.rs",
+    "src/error.rs",
+    "src/event.rs",
+    "src/nip05.rs",
+    "src/payment/cln_rest.rs",
+    "src/payment/lnbits.rs",
+    "src/payment/mod.rs",
+    "src/repo/sqlite_migration.rs",
+    "src/utils.rs",
+    "tests/cli.rs",
+    "tests/conn.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021 Greg Heartsfield and the nostr-rs-relay contributors"
+SPDX-License-Identifier = "MIT"
+
+# Changed for NodusRetis.
+[[annotations]]
+path = [
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "Dockerfile",
+    "README.md",
+    "config.toml",
+    "contrib/nostr-rs-relay.service",
+    "src/cli.rs",
+    "src/config.rs",
+    "src/conn.rs",
+    "src/db.rs",
+    "src/info.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/nauthz.rs",
+    "src/notice.rs",
+    "src/repo/mod.rs",
+    "src/repo/postgres.rs",
+    "src/repo/postgres_migration.rs",
+    "src/repo/sqlite.rs",
+    "src/server.rs",
+    "src/subscription.rs",
+    "tests/common/mod.rs",
+    "tests/integration_test.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2021 Greg Heartsfield and the nostr-rs-relay contributors", "2026 William VITAL, FR (wvmscs)"]
+SPDX-License-Identifier = "MIT AND GPL-3.0-or-later"
+
+# Written for NodusRetis, without a possible header.
+[[annotations]]
+path = ["blossom2-rs/Cargo.lock", "blossom2-rs/.dockerignore", ".dockerignore"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 William VITAL, FR (wvmscs)"
+SPDX-License-Identifier = "GPL-3.0-or-later"

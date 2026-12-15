@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! NIP-29 groups seen from clients: a private server is created, a member
 //! joins with an invite code, an outsider can neither write nor read, and the
 //! relay publishes the group state. One test only: the NIP-29 state is global

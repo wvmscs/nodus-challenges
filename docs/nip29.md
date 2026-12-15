@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # NIP-29 groups
 
 This relay can host [NIP-29](https://github.com/nostr-protocol/nips/blob/master/29.md)
