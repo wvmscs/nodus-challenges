@@ -74,4 +74,7 @@ nodus-retis. Do not change it here: change the source, then run
 4. **Every workflow is started by hand** (`workflow_dispatch`). Nothing is compiled on the
    owner's Mac without the owner's agreement.
 5. One branch per topic, PR to `main`, merged by the owner only. A PR stays a draft while
-   the agent works on it. A follow-up or a fix goes into the open PR of the topic.
+   the agent works on it. The agent marks it « Ready for review » itself when it hands
+   it over. A follow-up or a fix goes into the open PR of the topic. Before an agent
+   opens a PR, it checks with the agent that coordinates the test runs that no open
+   PR covers the same zone of code.
