@@ -229,19 +229,34 @@ docker compose logs --since 1h nostr_relay | grep -o 'ip: "[^"]*"' | sort | uniq
 ```
 
 If you see only one address, correct rootless Docker as its documentation says
-(« docker run -p does not propagate source IP addresses »):
+(« docker run -p does not propagate source IP addresses »). First read the versions:
+`rootlesskit --version`, and `lsb_release -ds` for the system.
 
-- RootlessKit 3.0 or later (`rootlesskit --version`): write
-  `{"userland-proxy": false}` in `~/.config/docker/daemon.json`.
-- Before RootlessKit 3.0: in `~/.config/systemd/user/docker.service.d/override.conf`,
-  write a `[Service]` section with
-  `Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta"` and
-  `Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit"`, then run
-  `systemctl --user daemon-reload`.
+- RootlessKit 3.0 or later: write `{"userland-proxy": false}` in
+  `~/.config/docker/daemon.json`.
+- Before RootlessKit 3.0: use the `slirp4netns` network and port drivers. Install the
+  `slirp4netns` package (Debian and Ubuntu 20.04 or later have it), and check that
+  `command -v slirp4netns` gives a path. Then, in
+  `~/.config/systemd/user/docker.service.d/override.conf`, write:
+
+  ```ini
+  [Service]
+  Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns"
+  Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=slirp4netns"
+  ```
+
+  and run `systemctl --user daemon-reload`. The `pasta` driver is faster, but it needs
+  the `passt` package, which old releases (for example Ubuntu 22.04) do not have. Use it
+  only if `command -v pasta` gives a path: if the program is missing, Docker does not
+  start.
 
 Then run `systemctl --user restart docker`, and `docker compose up -d`. Run the check
 again: you must see the address of the proxy, or the addresses of the clients if
 `trusted_proxy` is not set yet.
+
+To go back: remove the line from `daemon.json` or remove `override.conf`, then run
+`systemctl --user daemon-reload`, `systemctl --user reset-failed docker`,
+`systemctl --user restart docker` and `docker compose up -d`.
 
 ## Dev Channel
 
