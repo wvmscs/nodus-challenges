@@ -788,6 +788,21 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         "Keys whose age the relay keeps",
     ))
     .unwrap();
+    let notoriety_rows = IntGauge::with_opts(Opts::new(
+        "nostr_notoriety_rows",
+        "Rows of the notoriety rate list",
+    ))
+    .unwrap();
+    let notoriety_spent = IntGauge::with_opts(Opts::new(
+        "nostr_notoriety_spent",
+        "Token numbers in the notoriety spent list",
+    ))
+    .unwrap();
+    let notoriety_bytes = IntGauge::with_opts(Opts::new(
+        "nostr_notoriety_bytes",
+        "Estimated memory of both notoriety lists, in bytes",
+    ))
+    .unwrap();
     let build_info = IntGaugeVec::new(
         Opts::new("nostr_relay_build_info", "Version of the relay (value 1)"),
         &["version", "commit"],
@@ -810,6 +825,9 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         &nip29_groups,
         &flood_channels,
         &flood_keys,
+        &notoriety_rows,
+        &notoriety_spent,
+        &notoriety_bytes,
     ] {
         registry.register(Box::new(g.clone())).unwrap();
     }
@@ -851,6 +869,9 @@ fn create_metrics() -> (Registry, NostrMetrics) {
         flood_refused,
         flood_channels,
         flood_keys,
+        notoriety_rows,
+        notoriety_spent,
+        notoriety_bytes,
     };
     (registry, metrics)
 }
@@ -903,6 +924,8 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
         settings.limits.min_pow_difficulty,
         &settings.database.data_directory,
     );
+    // Notoriety tokens (secret kept in the data folder).
+    crate::notoriety::global::init(&settings.notoriety, &settings.database.data_directory);
     // address whitelisting settings
     if let Some(addr_whitelist) = &settings.authorization.pubkey_whitelist {
         info!(
@@ -1202,6 +1225,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
                                 s.limits.min_pow_difficulty,
                                 &s.database.data_directory,
                             );
+                            crate::notoriety::global::init(&s.notoriety, &s.database.data_directory);
                             // The names and the front apply at once.
                             if let Err(e) = crate::front::set(&s) {
                                 warn!("SIGHUP: names and front unchanged: {}", e);
@@ -1590,6 +1614,15 @@ async fn nostr_server(
                 // Consume text messages from the client, parse into Nostr messages.
                 let nostr_msg = match ws_next {
                     Some(Ok(Message::Text(m))) => {
+                        // Notoriety tokens: answered here, never stored.
+                        if let Some(reply) = crate::notoriety::global::handle_text(&m) {
+                            if ws_stream.send(Message::Text(reply)).await.is_err() {
+                                debug!("failed to send message, closing connection (cid: {})", cid);
+                                metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                break;
+                            }
+                            continue;
+                        }
                         convert_to_msg(&m,settings.limits.max_event_bytes)
                     },
                     Some(Ok(Message::Binary(_))) => {
@@ -1672,9 +1705,38 @@ async fn nostr_server(
                                             event: e.clone(),
                                         });
                                     }
+                                    // Notoriety tokens: a key with a token is braked
+                                    // by its level, and flood control does not apply.
+                                    let notoriety = crate::notoriety::global::check_event(&e.pubkey, e.kind);
+                                    if let crate::notoriety::global::Check::Refuse(msg) = &notoriety {
+                                        metrics.flood_refused.with_label_values(&["notoriety"]).inc();
+                                        let notice = if msg.starts_with("rate-limited:") {
+                                            Notice::rate_limited(e.id.clone(), msg.trim_start_matches("rate-limited: "))
+                                        } else {
+                                            Notice::EventResult(crate::notice::EventResult {
+                                                id: e.id.clone(),
+                                                msg: msg.clone(),
+                                                status: crate::notice::EventResultStatus::Restricted,
+                                            })
+                                        };
+                                        if ws_stream.send(make_notice_message(&notice)).await.is_err() {
+                                            debug!("failed to send notice, closing connection (cid: {})", cid);
+                                            metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                    if let crate::notoriety::global::Check::Accept { send: Some(token) } = &notoriety {
+                                        if ws_stream.send(Message::Text(token.clone())).await.is_err() {
+                                            debug!("failed to send message, closing connection (cid: {})", cid);
+                                            metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                            break;
+                                        }
+                                    }
+                                    let with_token = matches!(notoriety, crate::notoriety::global::Check::Accept { .. });
                                     // Flood control: proof of work, limits per key,
                                     // address and channel, flood state of the channel.
-                                    if let Err(r) = crate::flood::check(&e, conn.ip()) {
+                                    if let Err(r) = if with_token { Ok(()) } else { crate::flood::check(&e, conn.ip()) } {
                                         metrics.flood_refused.with_label_values(&[r.reason()]).inc();
                                         if ws_stream.send(make_notice_message(&Notice::flood(e.id.clone(), &r))).await.is_err() {
                                             debug!("failed to send notice, closing connection (cid: {})", cid);
@@ -1958,6 +2020,9 @@ pub struct NostrMetrics {
     pub flood_refused: IntCounterVec, // events refused by flood control, by reason
     pub flood_channels: IntGauge,    // channels in flood state (read at scrape)
     pub flood_keys: IntGauge,        // keys whose age is kept (read at scrape)
+    pub notoriety_rows: IntGauge,    // rows of the notoriety rate list (read at scrape)
+    pub notoriety_spent: IntGauge,   // numbers of the notoriety spent list (read at scrape)
+    pub notoriety_bytes: IntGauge,   // estimated memory of both lists (read at scrape)
 }
 
 /// Counts one open connection and its subscriptions, and takes them off when the
@@ -2028,6 +2093,14 @@ fn metrics_text(
     metrics
         .flood_keys
         .set(i64::try_from(crate::flood::key_count()).unwrap_or(i64::MAX));
+    let (rows, spent, bytes) = crate::notoriety::global::stats();
+    for (g, v) in [
+        (&metrics.notoriety_rows, rows),
+        (&metrics.notoriety_spent, spent),
+        (&metrics.notoriety_bytes, bytes),
+    ] {
+        g.set(i64::try_from(v).unwrap_or(i64::MAX));
+    }
     let mut buffer = vec![];
     TextEncoder::new()
         .encode(&registry.gather(), &mut buffer)

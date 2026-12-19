@@ -964,6 +964,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -988,6 +989,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1015,6 +1017,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1040,6 +1043,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1067,6 +1071,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
         let q = query_from_filter(&filter).unwrap();
@@ -1085,6 +1090,7 @@ mod tests {
             tags: Some(HashMap::from([('a', TagOperand::And(HashSet::new()))])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
         assert!(query_from_filter(&filter).is_none());

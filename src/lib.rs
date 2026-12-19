@@ -15,6 +15,7 @@ pub mod nauthz;
 pub mod nip05;
 pub mod nip29;
 pub mod notice;
+pub mod notoriety;
 pub mod observe;
 pub mod repo;
 pub mod subscription;
