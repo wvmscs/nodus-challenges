@@ -210,6 +210,57 @@ For examples of putting the relay behind a reverse proxy (for TLS
 termination, load balancing, and other features), see [Reverse
 Proxy](docs/reverse-proxy.md).
 
+### Only the proxy may connect (`trusted_proxy`)
+
+Give the addresses of the proxy in `[network] trusted_proxy` (relay) or in
+`BLOSSOM2_TRUSTED_PROXY` (Blossom). Then only the proxy may connect. The server refuses
+a connection from any other address. The relay logs
+`connection refused from <address>: not in network.trusted_proxy`. Blossom logs
+`request refused from <address>: not in BLOSSOM2_TRUSTED_PROXY`. A Unix socket is always
+accepted.
+
+The server must see the real address of the proxy. Rootless Docker, with its default
+settings, hides it: every connection comes from the gateway of the Docker network (for
+example `172.18.0.1`). Correct this before you set `trusted_proxy`, or every client is
+refused. Check what the relay sees now:
+
+```sh
+docker compose logs --since 1h nostr_relay | grep -o 'ip: "[^"]*"' | sort | uniq -c
+```
+
+If you see only one address, correct rootless Docker as its documentation says
+(« docker run -p does not propagate source IP addresses »). First read the version of
+the Docker server: `docker version --format '{{.Server.Version}}'`. Docker 29.6 and later
+include RootlessKit 3, which keeps the source address.
+
+- Docker 29.6 or later (RootlessKit 3.0 or later): write `{"userland-proxy": false}` in
+  `~/.config/docker/daemon.json`. No package and no `sudo` are necessary. With an older
+  Docker, update the `docker-ce` and `docker-ce-rootless-extras` packages first.
+- If you cannot update Docker (RootlessKit before 3.0): use the `slirp4netns` network
+  and port drivers. Install the
+  `slirp4netns` package (Debian and Ubuntu 20.04 or later have it), and check that
+  `command -v slirp4netns` gives a path. Then, in
+  `~/.config/systemd/user/docker.service.d/override.conf`, write:
+
+  ```ini
+  [Service]
+  Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns"
+  Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=slirp4netns"
+  ```
+
+  and run `systemctl --user daemon-reload`. The `pasta` driver is faster, but it needs
+  the `passt` package, which old releases (for example Ubuntu 22.04) do not have. Use it
+  only if `command -v pasta` gives a path: if the program is missing, Docker does not
+  start.
+
+Then run `systemctl --user restart docker`, and `docker compose up -d`. Run the check
+again: you must see the address of the proxy, or the addresses of the clients if
+`trusted_proxy` is not set yet.
+
+To go back: remove the line from `daemon.json` or remove `override.conf`, then run
+`systemctl --user daemon-reload`, `systemctl --user reset-failed docker`,
+`systemctl --user restart docker` and `docker compose up -d`.
+
 ## Dev Channel
 
 For development discussions, please feel free to use the [sourcehut

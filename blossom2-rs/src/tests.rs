@@ -409,4 +409,20 @@ fn v14_the_client_address_comes_from_the_declared_front_only() {
     assert_eq!(client_ip(&declared, Some(front), &h), "198.51.100.7");
     assert_eq!(client_ip(&declared, Some(other), &h), "10.0.2.5");
     assert_eq!(client_ip(&g(None), Some(other), &h), "198.51.100.7");
+    // An IPv4 front seen through a socket on [::] (::ffff:a.b.c.d) is still the front.
+    let mapped: IpAddr = "::ffff:10.0.2.100".parse().unwrap();
+    assert_eq!(client_ip(&declared, Some(mapped), &h), "198.51.100.7");
+    let mapped_other: IpAddr = "::ffff:10.0.2.5".parse().unwrap();
+    assert_eq!(client_ip(&declared, Some(mapped_other), &h), "10.0.2.5");
+    // With a declared front, only the front may connect; a Unix socket is always accepted.
+    assert!(accepts(&declared, Some(front)));
+    assert!(accepts(&declared, Some(mapped)));
+    assert!(!accepts(&declared, Some(other)));
+    assert!(!accepts(&declared, Some(mapped_other)));
+    assert!(accepts(&declared, None));
+    assert!(accepts(&g(None), Some(other)));
+    assert_eq!(
+        trusted("[2001:db8::10], 10.0.2.100").unwrap(),
+        Some(vec!["2001:db8::10".parse().unwrap(), front])
+    );
 }

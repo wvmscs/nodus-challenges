@@ -70,6 +70,7 @@ async fn handle_web_request(
     repo: Arc<dyn NostrRepo>,
     settings: Settings,
     remote_addr: SocketAddr,
+    peer_ip: Option<std::net::IpAddr>,
     broadcast: Sender<Event>,
     event_tx: tokio::sync::mpsc::Sender<SubmittedEvent>,
     payment_tx: tokio::sync::broadcast::Sender<PaymentMessage>,
@@ -123,7 +124,7 @@ async fn handle_web_request(
                                     .as_ref()
                                     .and_then(|x| get_header_string(x, request.headers()));
                                 let remote_ip =
-                                    crate::front::client_ip(remote_addr.ip(), header_ip.as_deref());
+                                    crate::front::client_ip(peer_ip, header_ip.as_deref());
                                 let client_info = ClientInfo {
                                     remote_ip,
                                     user_agent,
@@ -1130,6 +1131,7 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             let repo = repo.clone();
             // A local client (Unix socket, pipe) has no IP address: the HTTPS front in
             // front of it gives it (`remote_ip_header`).
+            let peer_ip = peer.ip().map(|a| a.ip());
             let remote_addr = peer
                 .ip()
                 .unwrap_or_else(|| SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)));
@@ -1141,12 +1143,22 @@ pub fn start_server(settings: &Settings, shutdown_rx: MpscReceiver<()>) -> Resul
             let favicon = favicon.clone();
             let metrics = metrics.clone();
             async move {
+                // `trusted_proxy` is set: only the front may connect. A client that goes
+                // around it could give any address.
+                if !crate::front::accepts(peer_ip) {
+                    warn!(
+                        "connection refused from {}: not in network.trusted_proxy",
+                        remote_addr.ip().to_canonical()
+                    );
+                    return;
+                }
                 let svc = service_fn(move |request: Request<Body>| {
                     handle_web_request(
                         request,
                         repo.clone(),
                         settings.clone(),
                         remote_addr,
+                        peer_ip,
                         bcast.clone(),
                         event.clone(),
                         payment_tx.clone(),
