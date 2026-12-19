@@ -229,12 +229,15 @@ docker compose logs --since 1h nostr_relay | grep -o 'ip: "[^"]*"' | sort | uniq
 ```
 
 If you see only one address, correct rootless Docker as its documentation says
-(« docker run -p does not propagate source IP addresses »). First read the versions:
-`rootlesskit --version`, and `lsb_release -ds` for the system.
+(« docker run -p does not propagate source IP addresses »). First read the version of
+the Docker server: `docker version --format '{{.Server.Version}}'`. Docker 29.6 and later
+include RootlessKit 3, which keeps the source address.
 
-- RootlessKit 3.0 or later: write `{"userland-proxy": false}` in
-  `~/.config/docker/daemon.json`.
-- Before RootlessKit 3.0: use the `slirp4netns` network and port drivers. Install the
+- Docker 29.6 or later (RootlessKit 3.0 or later): write `{"userland-proxy": false}` in
+  `~/.config/docker/daemon.json`. No package and no `sudo` are necessary. With an older
+  Docker, update the `docker-ce` and `docker-ce-rootless-extras` packages first.
+- If you cannot update Docker (RootlessKit before 3.0): use the `slirp4netns` network
+  and port drivers. Install the
   `slirp4netns` package (Debian and Ubuntu 20.04 or later have it), and check that
   `command -v slirp4netns` gives a path. Then, in
   `~/.config/systemd/user/docker.service.d/override.conf`, write:
