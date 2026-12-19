@@ -210,6 +210,39 @@ For examples of putting the relay behind a reverse proxy (for TLS
 termination, load balancing, and other features), see [Reverse
 Proxy](docs/reverse-proxy.md).
 
+### Only the proxy may connect (`trusted_proxy`)
+
+Give the addresses of the proxy in `[network] trusted_proxy` (relay) or in
+`BLOSSOM2_TRUSTED_PROXY` (Blossom). Then only the proxy may connect. The server refuses
+a connection from any other address. The relay logs
+`connection refused from <address>: not in network.trusted_proxy`. Blossom logs
+`request refused from <address>: not in BLOSSOM2_TRUSTED_PROXY`. A Unix socket is always
+accepted.
+
+The server must see the real address of the proxy. Rootless Docker, with its default
+settings, hides it: every connection comes from the gateway of the Docker network (for
+example `172.18.0.1`). Correct this before you set `trusted_proxy`, or every client is
+refused. Check what the relay sees now:
+
+```sh
+docker compose logs --since 1h nostr_relay | grep -o 'ip: "[^"]*"' | sort | uniq -c
+```
+
+If you see only one address, correct rootless Docker as its documentation says
+(« docker run -p does not propagate source IP addresses »):
+
+- RootlessKit 3.0 or later (`rootlesskit --version`): write
+  `{"userland-proxy": false}` in `~/.config/docker/daemon.json`.
+- Before RootlessKit 3.0: in `~/.config/systemd/user/docker.service.d/override.conf`,
+  write a `[Service]` section with
+  `Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta"` and
+  `Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit"`, then run
+  `systemctl --user daemon-reload`.
+
+Then run `systemctl --user restart docker`, and `docker compose up -d`. Run the check
+again: you must see the address of the proxy, or the addresses of the clients if
+`trusted_proxy` is not set yet.
+
 ## Dev Channel
 
 For development discussions, please feel free to use the [sourcehut
