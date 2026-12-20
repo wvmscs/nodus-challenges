@@ -29,7 +29,7 @@ nodus-retis. Do not change it here: change the source, then run
 - **Rule 2.** **No warnings**: `cargo fmt` and `clippy -D warnings` clean.
 - **Rule 3.** **Rust 1.92 minimum** (workspace `rust-version`); no pinned toolchain
   (`rust-toolchain.toml`) without a reason documented in `docs/decisions/`.
-- **Rule 5.** **Secrets only through the environment** (`B2_NOSTR_RELAYS`, `B2_NOSTR_SECRET`,
+- **Rule 5.** **Secrets only through the environment** (`B2_NOSTR_RELAYS`,
   `B2_MATRIX_TOKEN`, `B2_DISCORD_TOKEN`, `B2_PIN`, `B2_ADMIN_KEY`, `B2_WEB_CODE`, `B2_CONTROL_KEY`, `B2_AI_KEY`): never in code, `config.toml`, tests,
   logs or commit messages. Test fleet host names stay in `~/.config/b2/parc.toml` and
   `~/.ssh/config`, outside the repository.
