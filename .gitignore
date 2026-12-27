@@ -3,4 +3,4 @@ nostr.db
 nostr.db-*
 justfile
 result
-**/.idea/
+**/.idea/notoriety.key

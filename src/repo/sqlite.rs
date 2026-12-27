@@ -1462,6 +1462,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1487,6 +1488,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1515,6 +1517,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1555,6 +1558,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1586,6 +1590,7 @@ mod tests {
             tags: Some(HashMap::from([('a', TagOperand::And(HashSet::new()))])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1613,6 +1618,7 @@ mod tests {
             )])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
@@ -1640,6 +1646,7 @@ mod tests {
             ])),
             min_pow: None,
             min_key_age: None,
+            min_level: None,
             force_no_match: false,
         };
 
