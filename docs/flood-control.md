@@ -23,7 +23,9 @@ In this order, for every event:
 
 1. **Proof of work by kind** (`pow_by_kind`, else `limits.min_pow_difficulty`). The proof
    of work is the number of leading zero bits of the id, but no more than the target of
-   the `nonce` tag when there is one (NIP-13). Refusal: `pow: <n> bits required`.
+   the `nonce` tag when there is one (NIP-13). Refusal: `pow: difficulty <d> is less than <n>`, where `<d>` is
+   the proof of work of the event and `<n>` the proof of work asked (form of the draft NIP
+   and of the NIP-01 example).
 2. **Patterns** chosen by the administrator, for the content and the nickname (`n` tag).
    Refusal: `blocked: ...`.
 3. **Per address and per network** (/24, /48). Tor exits listed in `tor_exit_list` get
@@ -32,7 +34,7 @@ In this order, for every event:
 5. **Channel** (first `g` or `h` tag). When `new_keys` new keys post within
    `window_seconds`, the channel enters the **flood state** until it has been calm for
    `window_seconds`. In flood state, a key younger than `known_after_seconds` must bring
-   `new_key_pow` bits (`pow: 20 bits required; flood in this channel`), and at most
+   `new_key_pow` bits (`pow: difficulty 12 is less than 20`), and at most
    `flood_new_keys_per_min` such keys pass per minute (`rate-limited: too many new keys in
    this channel`). Past `channel_per_min` events per minute, new keys are refused first.
    Optionally, nearly identical texts from many keys are refused (`similar_count`).
@@ -49,8 +51,9 @@ Two filter fields of a draft NIP let a reader stop the fan-out at the source:
 ```
 
 - `min_key_age` (seconds): only events whose author the relay has known for at least
-  this long (at most `min_key_age_max`). For stored events, the age is taken at the
-  event's `created_at`.
+  this long (at most `min_key_age_max`). For stored events, the age is taken when the
+  relay received the event (`first_seen` in the database). The writer chooses
+  `created_at`, so the relay does not use it.
 - `min_pow` (bits): only events with at least this proof of work.
 
 With flood control off, `min_key_age` is ignored. For stored events the fields are
@@ -58,7 +61,9 @@ applied after the database query, so a `limit` may return fewer events.
 
 ## NIP-11
 
-`limitation` gives `min_pow_by_kind`, `new_key_pow` and `min_key_age_max`.
+`limitation` gives `min_pow_difficulty` (also when it is 0), `new_key_pow` and
+`min_key_age_max`, as section 3 of the draft NIP asks. The proof of work by kind
+(`pow_by_kind`) is a policy of the relay: it is not published.
 
 ## Key ages
 
