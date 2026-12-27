@@ -49,11 +49,8 @@ pub struct Limitation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_limit: Option<usize>,
 
-    /// Flood control (draft NIP): proof of work always required, by kind.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min_pow_by_kind: Option<std::collections::HashMap<String, u32>>,
-
-    /// Flood control: proof of work a new key must bring in a flooded channel.
+    /// Flood control (draft NIP, section 3): proof of work that the relay can ask
+    /// from a new key. 0: the relay never asks for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_key_pow: Option<u32>,
 
@@ -141,7 +138,8 @@ impl From<Settings> for RelayInfo {
             max_subid_length: c.limits.max_subid_length,
             max_event_tags: c.limits.max_event_tags,
             max_content_length: c.limits.max_content_length,
-            min_pow_difficulty: c.limits.min_pow_difficulty,
+            // The draft NIP asks for this field also when it is 0.
+            min_pow_difficulty: c.limits.min_pow_difficulty.or(flood.as_ref().map(|_| 0)),
             auth_required: c.limits.auth_required,
             payment_required: c.limits.payment_required.or(Some(p.enabled)),
             restricted_writes: c.limits.restricted_writes.or(Some(
@@ -153,9 +151,8 @@ impl From<Settings> for RelayInfo {
             created_at_lower_limit: c.limits.created_at_lower_limit,
             created_at_upper_limit,
             default_limit: c.limits.default_limit,
-            min_pow_by_kind: flood.as_ref().map(|f| f.0.clone()),
-            new_key_pow: flood.as_ref().map(|f| f.1),
-            min_key_age_max: flood.as_ref().map(|f| f.2),
+            new_key_pow: flood.as_ref().map(|f| f.0),
+            min_key_age_max: flood.as_ref().map(|f| f.1),
         };
 
         let (payment_url, fees) = if p.enabled {
@@ -236,7 +233,6 @@ mod tests {
             created_at_lower_limit: Some(31536000),
             created_at_upper_limit: Some(3),
             default_limit: Some(500),
-            min_pow_by_kind: None,
             new_key_pow: Some(20),
             min_key_age_max: None,
         };

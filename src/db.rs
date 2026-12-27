@@ -656,4 +656,6 @@ pub struct QueryResult {
     pub sub_id: String,
     /// Serialized event
     pub event: String,
+    /// When the relay received the event (seconds since 1970), if known.
+    pub first_seen: Option<u64>,
 }

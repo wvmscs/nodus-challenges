@@ -144,7 +144,10 @@ async fn robot_of_december_first() -> Result<()> {
         if ok {
             accepted += 1;
         } else {
-            assert!(msg.starts_with("pow: 20 bits required"), "refusal: {msg}");
+            assert!(
+                msg.starts_with("pow: difficulty ") && msg.ends_with(" is less than 20"),
+                "refusal: {msg}"
+            );
             pow_refusals += 1;
         }
     }

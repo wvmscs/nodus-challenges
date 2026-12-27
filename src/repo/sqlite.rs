@@ -453,6 +453,8 @@ impl NostrRepo for SqliteRepo {
                         }
                         row_count += 1;
                         let event_json = row.get(0)?;
+                        let first_seen: Option<i64> = row.get(1).ok();
+                        let first_seen = first_seen.and_then(|t| u64::try_from(t).ok());
                         loop {
                             if query_tx.capacity() != 0 {
                                 // we have capacity to add another item
@@ -498,6 +500,7 @@ impl NostrRepo for SqliteRepo {
                             .blocking_send(QueryResult {
                                 sub_id: sub.get_id(),
                                 event: event_json,
+                                first_seen,
                             })
                             .ok();
                         last_successful_send = Instant::now();
@@ -532,6 +535,7 @@ impl NostrRepo for SqliteRepo {
                 .blocking_send(QueryResult {
                     sub_id: sub.get_id(),
                     event: "EOSE".to_string(),
+                    first_seen: None,
                 })
                 .ok();
             metrics
@@ -996,7 +1000,7 @@ fn query_from_filter(f: &ReqFilter) -> (String, Vec<Box<dyn ToSql>>, Option<Stri
 
     // if the filter is malformed, don't return anything.
     if f.force_no_match {
-        let empty_query = "SELECT e.content FROM event e WHERE 1=0".to_owned();
+        let empty_query = "SELECT e.content, e.first_seen FROM event e WHERE 1=0".to_owned();
         // query parameters for SQLite
         let empty_params: Vec<Box<dyn ToSql>> = vec![];
         return (empty_query, empty_params, None);
@@ -1007,7 +1011,7 @@ fn query_from_filter(f: &ReqFilter) -> (String, Vec<Box<dyn ToSql>>, Option<Stri
     let idx_stmt = idx_name
         .as_ref()
         .map_or_else(|| "".to_owned(), |i| format!("INDEXED BY {i}"));
-    let mut query = format!("SELECT e.content FROM event e {idx_stmt}");
+    let mut query = format!("SELECT e.content, e.first_seen FROM event e {idx_stmt}");
     // query parameters for SQLite
     let mut params: Vec<Box<dyn ToSql>> = vec![];
 
@@ -1468,7 +1472,7 @@ mod tests {
         let (query, _params, _idx) = query_from_filter(&filter);
         assert_eq!(
             query,
-            "SELECT e.content FROM event e INDEXED BY author_kind_index WHERE hidden!=TRUE AND (author=?) AND kind IN (1000) AND e.id IN (SELECT t.event_id FROM tag t WHERE (name=? AND value IN (?) AND kind IN (1000))) AND (expires_at IS NULL OR expires_at > ?) ORDER BY e.created_at ASC"
+            "SELECT e.content, e.first_seen FROM event e INDEXED BY author_kind_index WHERE hidden!=TRUE AND (author=?) AND kind IN (1000) AND e.id IN (SELECT t.event_id FROM tag t WHERE (name=? AND value IN (?) AND kind IN (1000))) AND (expires_at IS NULL OR expires_at > ?) ORDER BY e.created_at ASC"
         );
     }
 
@@ -1494,7 +1498,7 @@ mod tests {
         // Values are sorted, so test comes before test2
         assert_eq!(
             query,
-            "SELECT e.content FROM event e  WHERE hidden!=TRUE AND kind IN (30001) AND e.id IN (SELECT t.event_id FROM tag t WHERE (name=? AND value IN (?, ?) AND kind IN (30001))) AND (expires_at IS NULL OR expires_at > ?) ORDER BY e.created_at ASC"
+            "SELECT e.content, e.first_seen FROM event e  WHERE hidden!=TRUE AND kind IN (30001) AND e.id IN (SELECT t.event_id FROM tag t WHERE (name=? AND value IN (?, ?) AND kind IN (30001))) AND (expires_at IS NULL OR expires_at > ?) ORDER BY e.created_at ASC"
         );
     }
 
@@ -1520,7 +1524,7 @@ mod tests {
 
         let (query, _params, _idx) = query_from_filter(&filter);
         // For AND queries, we should have multiple subqueries
-        assert!(query.contains("SELECT e.content FROM event e"));
+        assert!(query.contains("SELECT e.content, e.first_seen FROM event e"));
         assert!(query.contains("WHERE hidden!=TRUE"));
         assert!(query.contains("(author=?)"));
         assert!(query.contains("kind IN (1000)"));
@@ -1560,7 +1564,7 @@ mod tests {
 
         let (query, _params, _idx) = query_from_filter(&filter);
         // For AND queries with hex values
-        assert!(query.contains("SELECT e.content FROM event e"));
+        assert!(query.contains("SELECT e.content, e.first_seen FROM event e"));
         assert!(query.contains("WHERE hidden!=TRUE"));
         assert!(query.contains("(author=?)"));
         assert!(query.contains("kind IN (1000)"));
@@ -1591,7 +1595,7 @@ mod tests {
 
         let (query, _params, _idx) = query_from_filter(&filter);
         // Empty tags should still generate a valid query, just without tag filters
-        assert!(query.contains("SELECT e.content FROM event e"));
+        assert!(query.contains("SELECT e.content, e.first_seen FROM event e"));
         assert!(query.contains("WHERE hidden!=TRUE"));
         assert!(query.contains("kind IN (1, 6, 16, 30023, 1063, 6969)"));
         // Should not contain tag subqueries since the tag set is empty

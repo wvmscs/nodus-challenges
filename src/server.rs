@@ -1350,7 +1350,7 @@ fn make_notice_message(notice: &Notice) -> Message {
 
 /// Filter fields `min_pow` and `min_key_age` (flood control) on a stored event: the
 /// database query does not know them, so they are applied here. The age of the key
-/// is taken at the event's `created_at`.
+/// is taken when the relay received the event (`first_seen` of the database).
 fn stored_flood_filters_pass(result: &db::QueryResult, conn: &conn::ClientConn) -> bool {
     let Some(sub) = conn.subscriptions().get(&result.sub_id) else {
         return true;
@@ -1359,7 +1359,7 @@ fn stored_flood_filters_pass(result: &db::QueryResult, conn: &conn::ClientConn) 
         return true;
     }
     match serde_json::from_str::<Event>(&result.event) {
-        Ok(event) => sub.interested_in_stored_event(&event),
+        Ok(event) => sub.interested_in_stored_event(&event, result.first_seen),
         Err(_) => false,
     }
 }

@@ -34,8 +34,9 @@ use tracing::{info, warn};
 /// Why an event is refused, and the answer the client gets (NIP-01 prefixes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// `pow: <n> bits required` (the format of the draft NIP).
-    Pow { bits: u32, flood: bool },
+    /// `pow: difficulty <d> is less than <n>` (the form of the draft NIP and of
+    /// the NIP-01 example). `have` is the difficulty of the event, `bits` is N.
+    Pow { have: u32, bits: u32, flood: bool },
     /// `rate-limited: ...`
     RateLimited {
         reason: &'static str,
@@ -63,10 +64,7 @@ impl Refusal {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Refusal::Pow { bits, flood: false } => format!("{bits} bits required"),
-            Refusal::Pow { bits, flood: true } => {
-                format!("{bits} bits required; flood in this channel")
-            }
+            Refusal::Pow { have, bits, .. } => format!("difficulty {have} is less than {bits}"),
             Refusal::RateLimited { msg, .. } | Refusal::Blocked { msg, .. } => (*msg).to_string(),
         }
     }
@@ -541,6 +539,7 @@ impl State {
         let need = c.pow_by_kind.get(&event.kind).copied().unwrap_or(c.min_pow);
         if pow < need {
             return Err(Refusal::Pow {
+                have: pow,
                 bits: need,
                 flood: false,
             });
@@ -624,6 +623,7 @@ impl State {
             Some(_) => {
                 if !known && pow < c.new_key_pow {
                     return Err(Refusal::Pow {
+                        have: pow,
                         bits: c.new_key_pow,
                         flood: true,
                     });
@@ -677,6 +677,7 @@ impl State {
             if flood && !known {
                 if pow < c.new_key_pow {
                     return Err(Refusal::Pow {
+                        have: pow,
                         bits: c.new_key_pow,
                         flood: true,
                     });
@@ -793,7 +794,8 @@ pub fn is_known(pubkey: &str) -> bool {
 }
 
 /// Filter field `min_key_age`: true if the author's key was at least `min_age`
-/// seconds old at time `at` (now for live events, `created_at` for stored ones).
+/// seconds old at time `at`: now for live events, the time at which the relay
+/// received the event for stored ones.
 /// When flood control is off, the field is ignored (true).
 #[must_use]
 pub fn key_age_ok(pubkey: &str, min_age: u64, at: Option<u64>) -> bool {
@@ -823,20 +825,15 @@ pub fn key_count() -> usize {
     state().map_or(0, |s| s.keys.len())
 }
 
-/// For NIP-11: proof of work by kind, proof of work demanded from new keys in
-/// flood state, largest `min_key_age` honoured.
+/// For NIP-11 (draft NIP, section 3): proof of work that the relay can ask from
+/// a new key, largest `min_key_age` honoured.
 #[must_use]
-pub fn nip11_limits(f: &Flood, min_pow: Option<usize>) -> Option<(HashMap<String, u32>, u32, u64)> {
+pub fn nip11_limits(f: &Flood, min_pow: Option<usize>) -> Option<(u32, u64)> {
     if !f.enabled {
         return None;
     }
     let c = resolve(f, min_pow);
-    let by_kind = c
-        .pow_by_kind
-        .iter()
-        .map(|(k, v)| (k.to_string(), *v))
-        .collect();
-    Some((by_kind, c.new_key_pow, c.min_key_age_max))
+    Some((c.new_key_pow, c.min_key_age_max))
 }
 
 #[cfg(test)]
@@ -976,6 +973,7 @@ mod tests {
         assert_eq!(
             s.check(&ev(1, 1, None, "hi"), "192.0.2.1", 100.0),
             Err(Refusal::Pow {
+                have: 4,
                 bits: 8,
                 flood: false
             })
@@ -1189,10 +1187,16 @@ mod tests {
     #[test]
     fn refusal_messages_follow_the_draft() {
         let r = Refusal::Pow {
+            have: 12,
             bits: 20,
             flood: true,
         };
-        assert_eq!(r.message(), "20 bits required; flood in this channel");
-        assert!(r.message().starts_with("20 bits required"));
+        assert_eq!(r.message(), "difficulty 12 is less than 20");
+        let full = format!("pow: {}", r.message());
+        let re = regex::Regex::new(
+            r"^pow: difficulty (0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-6]) is less than ([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-6])$",
+        )
+        .unwrap();
+        assert!(re.is_match(&full));
     }
 }

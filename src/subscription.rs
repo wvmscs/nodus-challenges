@@ -277,13 +277,16 @@ impl Subscription {
     }
 
     /// For a stored event that the database matched: true if a filter also
-    /// accepts it with its flood control fields, the key age taken at the
-    /// event's `created_at`.
+    /// accepts it with its flood control fields. The key age is taken at
+    /// `received_at`, the time at which the relay received the event. The writer
+    /// chooses `created_at`, so it is not used. When the time is not known, the
+    /// key age is 0.
     #[must_use]
-    pub fn interested_in_stored_event(&self, event: &Event) -> bool {
-        self.filters.iter().any(|f| {
-            f.interested_in_event_ignoring_flood(event) && f.flood_match(event, Some(event.created_at))
-        })
+    pub fn interested_in_stored_event(&self, event: &Event, received_at: Option<u64>) -> bool {
+        let at = received_at.unwrap_or(0);
+        self.filters
+            .iter()
+            .any(|f| f.interested_in_event_ignoring_flood(event) && f.flood_match(event, Some(at)))
     }
 
     /// Determine if this subscription matches a given [`Event`].  Any
