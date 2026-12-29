@@ -8,7 +8,7 @@
 #
 # The dependencies are JavaScript only: they are installed and built on the platform of
 # the build, and the image of the target only receives files (no RUN, so no emulator).
-FROM --platform=$BUILDPLATFORM docker.io/library/node:22-slim AS builder
+FROM --platform=$BUILDPLATFORM docker.io/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -16,7 +16,7 @@ COPY tsconfig.json ./
 COPY src/ src/
 RUN npm run build && rm -rf node_modules && npm ci --omit=dev --ignore-scripts
 
-FROM docker.io/library/node:22-slim
+FROM docker.io/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json ./

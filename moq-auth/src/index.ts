@@ -6,6 +6,15 @@ const PORT = parseInt(process.env.PORT || "8080", 10);
 const HOST = process.env.HOST || "0.0.0.0";
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()) || [];
 
+// NodusRetis: the HTTPS proxy. X-Forwarded-For gives the address of the client only when
+// the connection comes from an address of this list ("*": any address). Empty: the
+// header is not read.
+const TRUSTED_PROXY = (process.env.TRUSTED_PROXY || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+
+// NodusRetis: the largest request body that is read, in bytes. The body of a token
+// request is a namespace and two booleans.
+const MAX_BODY = parseInt(process.env.MAX_BODY_BYTES || "4096", 10);
+
 /** Token lifetime in seconds (10 minutes) */
 const TOKEN_TTL = 600;
 
@@ -307,15 +316,29 @@ async function main() {
   await startNodeServer();
 }
 
+/** The address without the IPv4-mapped IPv6 prefix. */
+function plainAddress(a: string): string {
+  return a.startsWith("::ffff:") && a.includes(".") ? a.slice(7) : a;
+}
+
+/**
+ * NodusRetis: the address of the client. The last address of X-Forwarded-For (the one
+ * that the proxy adds) when the connection comes from a trusted proxy; else the address
+ * of the connection.
+ */
+function clientAddress(remote: string | undefined, forwarded: string | string[] | undefined): string {
+  const peer = plainAddress(remote || "unknown");
+  const trusted = TRUSTED_PROXY.includes("*") || TRUSTED_PROXY.map(plainAddress).includes(peer);
+  if (!trusted || typeof forwarded !== "string") return peer;
+  const last = forwarded.split(",").map((s) => s.trim()).filter((s) => s !== "").pop();
+  return last ? plainAddress(last) : peer;
+}
+
 async function startNodeServer() {
   const { createServer } = await import("node:http");
 
   const server = createServer(async (nodeReq, nodeRes) => {
-    // Extract client IP (trust X-Forwarded-For from reverse proxy)
-    const forwarded = nodeReq.headers["x-forwarded-for"];
-    const clientIp = typeof forwarded === "string"
-      ? forwarded.split(",")[0].trim()
-      : nodeReq.socket.remoteAddress || "unknown";
+    const clientIp = clientAddress(nodeReq.socket.remoteAddress, nodeReq.headers["x-forwarded-for"]);
 
     // Build a Request object from the Node.js request
     const protocol = "http";
@@ -324,11 +347,28 @@ async function startNodeServer() {
 
     let body: string | undefined;
     if (nodeReq.method === "POST" || nodeReq.method === "PUT") {
-      body = await new Promise<string>((resolve) => {
+      const read = await new Promise<string | null>((resolve) => {
         const chunks: Buffer[] = [];
-        nodeReq.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let size = 0;
+        nodeReq.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_BODY) {
+            nodeReq.pause();
+            resolve(null);
+            return;
+          }
+          chunks.push(chunk);
+        });
         nodeReq.on("end", () => resolve(Buffer.concat(chunks).toString()));
+        nodeReq.on("error", () => resolve(null));
       });
+      if (read === null) {
+        auditLog("auth_failed", { ip: clientIp, reason: "body_too_large" });
+        nodeRes.writeHead(413, { "content-type": "application/json", connection: "close" });
+        nodeRes.end(JSON.stringify({ error: "Request body too large" }), () => nodeReq.destroy());
+        return;
+      }
+      body = read;
     }
 
     const request = new Request(url, {

@@ -24,13 +24,17 @@ licence, [LICENSE](LICENSE)). The changes for NodusRetis:
   new key at each start, as in Nests, it would refuse the tokens after a restart.
 - The image installs the dependencies of `package-lock.json` (`npm ci`) and runs as the
   account `node`, without root.
+- The address of the client comes from `X-Forwarded-For` only behind a trusted proxy
+  (`TRUSTED_PROXY`), and the request body has a size limit (`MAX_BODY_BYTES`).
 
 ## Settings (environment)
 
 | Variable | Meaning |
 | --- | --- |
 | `MOQ_AUTH_PRIVATE_KEY` | Required. The ES256 private key written by `moq auth generate --algorithm ES256 --out private.jwk --public public.jwk` (the content of `private.jwk`). A secret: only in the environment. |
-| `PORT`, `HOST` | Where the service listens (default `8080`, `0.0.0.0`). |
+| `PORT`, `HOST` | Where the service listens (default `8080`, `0.0.0.0`). `HOST` takes one address or name. |
+| `TRUSTED_PROXY` | The addresses of the HTTPS proxy, separated by commas; `*`: any address. The service reads the address of the client in `X-Forwarded-For` (its last address) only for a connection from one of them; else it uses the address of the connection. Empty (default): the header is not read. The rate limit (20 requests per minute) counts per client address. |
+| `MAX_BODY_BYTES` | The largest request body, in bytes (default `4096`). A larger body gets the answer 413. |
 | `ALLOWED_ORIGINS` | The web origins allowed to ask a token, separated by commas. |
 | `NODE_ENV` | `production` in the image. |
 
