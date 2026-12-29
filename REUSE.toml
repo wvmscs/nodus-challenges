@@ -85,3 +85,18 @@ path = ["blossom2-rs/Cargo.lock", "blossom2-rs/.dockerignore", ".dockerignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 William VITAL, FR (wvmscs)"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The access service of the call server, taken from Nests (moq-auth, MIT licence,
+# moq-auth/LICENSE). Unchanged files; the changed ones carry their own SPDX header.
+[[annotations]]
+path = [
+    "moq-auth/package.json",
+    "moq-auth/package-lock.json",
+    "moq-auth/tsconfig.json",
+    "moq-auth/src/base64.ts",
+    "moq-auth/src/index.ts",
+    "moq-auth/src/nostr.ts",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2024 Nostr Nests"
+SPDX-License-Identifier = "MIT"

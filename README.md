@@ -23,6 +23,7 @@ Images: `ghcr.io/wvmscs/nodusretis-relay` and `ghcr.io/wvmscs/nodusretis-blossom
 | Key commands: `nostr-rs-relay key generate` (makes a key pair, keeps nothing), `nostr-rs-relay key show <npub or hex>` | — | `nostr-rs-relay key --help` |
 | The image starts as root, gives its data folder to its account, then drops root | `RUN_AS` | [Dockerfile](Dockerfile) |
 | Blossom server (BUD-01, 02, 06) with the B2 rules: encrypted files, proof of work, 14 days | `BLOSSOM2_*` | [blossom2-rs/README.md](blossom2-rs/README.md) |
+| Access service of the call server of the group calls (moq-auth of Nests): a NIP-98 event in, a token for the MoQ router out | `MOQ_AUTH_PRIVATE_KEY` | [moq-auth/README.md](moq-auth/README.md) |
 
 Operating over time (inputs, data kept, metrics, retention, logs, estimates):
 [docs/operating.md](docs/operating.md).
