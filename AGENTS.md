@@ -73,6 +73,9 @@ nodus-retis. Do not change it here: change the source, then run
    nor a build on the server, never `sudo`. Images prepare their own data folders.
 4. **Every workflow is started by hand** (`workflow_dispatch`). Nothing is compiled on the
    owner's Mac without the owner's agreement.
+   Exception: `.github/workflows/ci.yml` also starts for a pull request to `main` from a
+   fork. It runs on a GitHub-hosted runner, without any secret, with a read-only token. It
+   runs only after the maintainer approves it.
 5. One branch per topic, PR to `main`, merged by the owner only. A PR stays a draft while
    the agent works on it. The agent marks it « Ready for review » itself when it hands
    it over. A follow-up or a fix goes into the open PR of the topic. Before an agent
