@@ -1,13 +1,25 @@
+# Started by hand (workflow_dispatch), or by a pull request to main from a fork. A pull
+# request from outside runs only after the maintainer approves it, on a GitHub-hosted
+# runner, without any secret and with a read-only token.
 name: Test and build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test_nostr-rs-relay:
+    # A pull request from a branch of this repository does not start it (rule: by hand).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Update local toolchain
         run: |
