@@ -408,7 +408,8 @@ async function startNodeServer() {
       auditLog("server_listening", { host, port: PORT });
       console.log(`Server listening on http://${hostPort(host)}`);
     });
-    server.listen(PORT, host);
+    // With several addresses, "::" takes IPv6 only, so that "0.0.0.0" can take IPv4.
+    server.listen({ port: PORT, host, ipv6Only: HOSTS.length > 1 && host.includes(":") });
   };
   for (const host of HOSTS) listen(host);
 }
