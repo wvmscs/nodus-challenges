@@ -3,10 +3,11 @@ import { AuthError, validateNip98, type NostrEvent } from "./nostr.js";
 import { base64 } from "./base64.js";
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
-// NodusRetis: by default, IPv6 and IPv4 on one socket ("::"); IPv4 only ("0.0.0.0") when
-// the system has no IPv6. HOST set: this address only.
-const HOST_SET = process.env.HOST || "";
-let HOST = HOST_SET || "::";
+// NodusRetis: where the service listens. HOST: one address or name, or several separated
+// by commas. Without HOST: IPv6 and IPv4 on one socket ("::"), or IPv4 only ("0.0.0.0")
+// when the system has no IPv6.
+const HOSTS_SET = (process.env.HOST || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+const HOSTS = HOSTS_SET.length > 0 ? HOSTS_SET : ["::"];
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()) || [];
 
 // NodusRetis: the HTTPS proxy. X-Forwarded-For gives the address of the client only when
@@ -311,17 +312,15 @@ async function main() {
         : "Allowing all origins (development mode only — set ALLOWED_ORIGINS in production)."),
     );
   }
-  auditLog("server_start", { host: HOST, port: PORT });
-  console.log(`moq-auth starting on ${hostPort()}`);
-  console.log(`JWKS endpoint: http://${hostPort()}/.well-known/jwks.json`);
-  console.log(`Auth endpoint: http://${hostPort()}/auth`);
+  auditLog("server_start", { hosts: HOSTS, port: PORT });
+  console.log(`moq-auth starting on ${HOSTS.map(hostPort).join(", ")} (paths /auth and /.well-known/jwks.json)`);
 
   await startNodeServer();
 }
 
-/** HOST:PORT, with an IPv6 address between brackets. */
-function hostPort(): string {
-  return `${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`;
+/** host:PORT, with an IPv6 address between brackets. */
+function hostPort(host: string): string {
+  return `${host.includes(":") ? `[${host}]` : host}:${PORT}`;
 }
 
 /** The address without the IPv4-mapped IPv6 prefix. */
@@ -345,12 +344,12 @@ function clientAddress(remote: string | undefined, forwarded: string | string[] 
 async function startNodeServer() {
   const { createServer } = await import("node:http");
 
-  const server = createServer(async (nodeReq, nodeRes) => {
+  const handler = async (nodeReq: import("node:http").IncomingMessage, nodeRes: import("node:http").ServerResponse) => {
     const clientIp = clientAddress(nodeReq.socket.remoteAddress, nodeReq.headers["x-forwarded-for"]);
 
     // Build a Request object from the Node.js request
     const protocol = "http";
-    const host = nodeReq.headers.host || hostPort();
+    const host = nodeReq.headers.host || "localhost";
     const url = `${protocol}://${host}${nodeReq.url}`;
 
     let body: string | undefined;
@@ -390,26 +389,28 @@ async function startNodeServer() {
     nodeRes.writeHead(response.status, Object.fromEntries(response.headers.entries()));
     const responseBody = await response.text();
     nodeRes.end(responseBody);
-  });
+  };
 
-  server.on("error", (err: NodeJS.ErrnoException) => {
-    // No IPv6 in this system: IPv4 only, when the operator did not set HOST.
-    if (!HOST_SET && HOST === "::" && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
-      console.warn(`moq-auth: no IPv6 here (${err.code}); listening on 0.0.0.0 (IPv4 only)`);
-      HOST = "0.0.0.0";
-      server.listen(PORT, HOST);
-      return;
-    }
-    console.error("moq-auth: cannot listen:", err);
-    process.exit(1);
-  });
-  server.on("listening", () => {
-    auditLog("server_listening", { host: HOST, port: PORT });
-    console.log(`Server listening on http://${hostPort()}`);
-  });
-  server.listen(PORT, HOST);
-
-  return server;
+  // One socket for each address of HOSTS.
+  const listen = (host: string) => {
+    const server = createServer(handler);
+    server.on("error", (err: NodeJS.ErrnoException) => {
+      // No IPv6 in this system: IPv4 only, when the operator did not set HOST.
+      if (HOSTS_SET.length === 0 && host === "::" && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
+        console.warn(`moq-auth: no IPv6 here (${err.code}); listening on 0.0.0.0 (IPv4 only)`);
+        listen("0.0.0.0");
+        return;
+      }
+      console.error(`moq-auth: cannot listen on ${hostPort(host)}:`, err);
+      process.exit(1);
+    });
+    server.on("listening", () => {
+      auditLog("server_listening", { host, port: PORT });
+      console.log(`Server listening on http://${hostPort(host)}`);
+    });
+    server.listen(PORT, host);
+  };
+  for (const host of HOSTS) listen(host);
 }
 
 main().catch((err) => {

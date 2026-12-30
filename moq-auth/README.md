@@ -32,7 +32,7 @@ licence, [LICENSE](LICENSE)). The changes for NodusRetis:
 | Variable | Meaning |
 | --- | --- |
 | `MOQ_AUTH_PRIVATE_KEY` | Required. The ES256 private key written by `moq auth generate --algorithm ES256 --out private.jwk --public public.jwk` (the content of `private.jwk`). A secret: only in the environment. |
-| `PORT`, `HOST` | Where the service listens (default `8080`, `::`: IPv6 and IPv4 on one socket, or `0.0.0.0` when the system has no IPv6). `HOST` takes one address or name. |
+| `PORT`, `HOST` | Where the service listens (default `8080`, `::`: IPv6 and IPv4 on one socket, or `0.0.0.0` when the system has no IPv6). `HOST` takes one address or name, or several separated by commas: one socket for each. |
 | `TRUSTED_PROXY` | The addresses of the HTTPS proxy, separated by commas; `*`: any address. The service reads the address of the client in `X-Forwarded-For` (its last address) only for a connection from one of them; else it uses the address of the connection. Empty (default): the header is not read. The rate limit (20 requests per minute) counts per client address. |
 | `MAX_BODY_BYTES` | The largest request body, in bytes (default `4096`). A larger body gets the answer 413. |
 | `ALLOWED_ORIGINS` | The web origins allowed to ask a token, separated by commas. |
