@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The token checker of the call server (moq auth serve). The router asks it for each
+# session, through a Unix socket. It opens no network port.
+[Unit]
+Description=NodusRetis call server: token checker
+Documentation=https://github.com/wvmscs/nodusretis-org/blob/main/servers/README.md
+
+[Service]
+Type=exec
+Environment=CALL_PUBLIC_KEY=%h/.config/b2/call/public.jwk
+Environment=CALL_CHECKER_SOCKET=%t/nodusretis-call/checker.sock
+EnvironmentFile=%h/.config/b2/call.env
+# The default folder of the socket, kept when this service stops: the router uses it.
+RuntimeDirectory=nodusretis-call
+RuntimeDirectoryPreserve=yes
+ExecStart=%h/.local/bin/moq auth serve --key=${CALL_PUBLIC_KEY} --listen=unix://${CALL_CHECKER_SOCKET}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

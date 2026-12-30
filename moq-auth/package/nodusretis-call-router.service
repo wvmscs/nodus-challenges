@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The router of the call server (moq-relay). It copies the voice of each participant to
+# the other participants of a call: QUIC on UDP, WebSocket on TCP (the calls through Tor),
+# the same address and port.
+[Unit]
+Description=NodusRetis call server: router
+Documentation=https://github.com/wvmscs/nodusretis-org/blob/main/servers/README.md
+Wants=nodusretis-call-checker.service
+After=nodusretis-call-checker.service
+
+[Service]
+Type=exec
+Environment=CALL_LISTEN=[::]:4443
+Environment=CALL_TLS_CERT=%h/.config/b2/call/tls/fullchain.pem
+Environment=CALL_TLS_KEY=%h/.config/b2/call/tls/privkey.pem
+Environment=CALL_CHECKER_SOCKET=%t/nodusretis-call/checker.sock
+EnvironmentFile=%h/.config/b2/call.env
+ExecStart=%h/.local/bin/moq-relay --listen=${CALL_LISTEN} --listen-tls-cert=${CALL_TLS_CERT} --listen-tls-key=${CALL_TLS_KEY} --web-https-listen=${CALL_LISTEN} --web-https-cert=${CALL_TLS_CERT} --web-https-key=${CALL_TLS_KEY} --auth-url=unix://${CALL_CHECKER_SOCKET}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

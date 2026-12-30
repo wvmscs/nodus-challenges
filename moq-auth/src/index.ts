@@ -1,23 +1,24 @@
 import { TokenService } from "./jwt.js";
 import { AuthError, validateNip98, type NostrEvent } from "./nostr.js";
 import { base64 } from "./base64.js";
+import { setting } from "./setting.js";
 
-const PORT = parseInt(process.env.PORT || "8080", 10);
+const PORT = parseInt(setting("PORT") || "8080", 10);
 // NodusRetis: where the service listens. HOST: one address or name, or several separated
 // by commas. Without HOST: IPv6 and IPv4 on one socket ("::"), or IPv4 only ("0.0.0.0")
 // when the system has no IPv6.
-const HOSTS_SET = (process.env.HOST || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+const HOSTS_SET = (setting("HOST") || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
 const HOSTS = HOSTS_SET.length > 0 ? HOSTS_SET : ["::"];
-const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()) || [];
+const ALLOWED_ORIGINS = setting("ALLOWED_ORIGINS")?.split(",").map((s) => s.trim()) || [];
 
 // NodusRetis: the HTTPS proxy. X-Forwarded-For gives the address of the client only when
 // the connection comes from an address of this list ("*": any address). Empty: the
 // header is not read.
-const TRUSTED_PROXY = (process.env.TRUSTED_PROXY || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+const TRUSTED_PROXY = (setting("TRUSTED_PROXY") || "").split(",").map((s) => s.trim()).filter((s) => s !== "");
 
 // NodusRetis: the largest request body that is read, in bytes. The body of a token
 // request is a namespace and two booleans.
-const MAX_BODY = parseInt(process.env.MAX_BODY_BYTES || "4096", 10);
+const MAX_BODY = parseInt(setting("MAX_BODY_BYTES") || "4096", 10);
 
 /** Token lifetime in seconds (10 minutes) */
 const TOKEN_TTL = 600;
