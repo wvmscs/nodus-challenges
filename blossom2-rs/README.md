@@ -147,6 +147,17 @@ a Unix socket in the folder of the files is possible); the HTTPS front of the ma
 `~/.blossom2/data` (`BLOSSOM2_DATA`). Run `./install.sh` again to update: the files and
 the register are kept. Then `./conformite.sh` with the same `BLOSSOM2_PUBLIC_URL`.
 
+Warning: with the Docker rootless network driver `pasta` and the port driver `implicit`
+(the default when `slirp4netns` is not installed), Docker does not keep the loopback
+address: the port is listened on every IPv4 interface of the machine
+([RootlessKit, port drivers](https://github.com/rootless-containers/rootlesskit/blob/master/docs/port.md)).
+With `BLOSSOM2_TRUSTED_PROXY=*`, any client can then give a false `X-Forwarded-For`.
+Check it with `pgrep -a rootlesskit`: with `--net=pasta --port-driver=implicit`, use
+`slirp4netns` first (`DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns` in
+`~/.config/systemd/user/docker.service.d/override.conf`, then
+`systemctl --user daemon-reload && systemctl --user restart docker`), or give the
+address of the front in `BLOSSOM2_TRUSTED_PROXY` in place of `*`.
+
 Then put the address in the B2 nodes: `B2_BLOSSOM_SERVERS` in `nodusretis.env`
 (`defaults.env`), or `b2 set blossom-servers https://blossom.example.org …`.
 

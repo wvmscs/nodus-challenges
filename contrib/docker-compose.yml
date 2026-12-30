@@ -15,7 +15,9 @@
 # Where each service listens is the administrator's choice:
 # - on the machine: the `ports` lines ("40001:8080" = every address of the machine;
 #   "[::1]:40001:8080" and "127.0.0.1:40001:8080" = the loopback only, for a front on
-#   the same machine);
+#   the same machine; with Docker rootless on `pasta` and the port driver `implicit`,
+#   Docker ignores this address and listens on every IPv4 interface: check
+#   `pgrep -a rootlesskit`, and use `slirp4netns` for the loopback only);
 # - in the container: RELAY_LISTEN and BLOSSOM2_LISTEN (syntax of b2-listen; ":8080" =
 #   every interface, IPv6 first).
 # A change applies without a restart:
