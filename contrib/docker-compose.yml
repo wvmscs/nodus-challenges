@@ -69,3 +69,10 @@ services:
       options:
         max-size: 10k
         max-file: 10
+
+# IPv6 on the network of the containers: a published port answers in IPv6 from the
+# container, and the containers reach IPv6 addresses. Docker chooses the IPv6 subnet
+# when none is given.
+networks:
+  default:
+    enable_ipv6: true
