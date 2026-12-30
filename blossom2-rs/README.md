@@ -155,8 +155,9 @@ With `BLOSSOM2_TRUSTED_PROXY=*`, any client can then give a false `X-Forwarded-F
 Check it with `pgrep -a rootlesskit`: with `--net=pasta --port-driver=implicit`, use
 `slirp4netns` first (`DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns` in
 `~/.config/systemd/user/docker.service.d/override.conf`, then
-`systemctl --user daemon-reload && systemctl --user restart docker`), or give the
-address of the front in `BLOSSOM2_TRUSTED_PROXY` in place of `*`.
+`systemctl --user daemon-reload && systemctl --user restart docker`), then check with
+`ss -ltn` that the machine listens on `127.0.0.1` or `[::1]` only for this port; or give
+the address of the front in `BLOSSOM2_TRUSTED_PROXY` in place of `*`.
 
 Then put the address in the B2 nodes: `B2_BLOSSOM_SERVERS` in `nodusretis.env`
 (`defaults.env`), or `b2 set blossom-servers https://blossom.example.org …`.

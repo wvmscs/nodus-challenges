@@ -111,8 +111,9 @@ Avec `BLOSSOM2_TRUSTED_PROXY=*`, tout client peut alors donner un faux `X-Forwar
 Vérifiez avec `pgrep -a rootlesskit` : avec `--net=pasta --port-driver=implicit`, passez
 d'abord à `slirp4netns` (`DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns` dans
 `~/.config/systemd/user/docker.service.d/override.conf`, puis
-`systemctl --user daemon-reload && systemctl --user restart docker`), ou donnez l'adresse
-du frontal dans `BLOSSOM2_TRUSTED_PROXY` à la place de `*`.
+`systemctl --user daemon-reload && systemctl --user restart docker`), puis vérifiez avec
+`ss -ltn` que la machine écoute ce port seulement sur `127.0.0.1` ou `[::1]` ; ou donnez
+l'adresse du frontal dans `BLOSSOM2_TRUSTED_PROXY` à la place de `*`.
  En marche, sans redémarrage : `blossom2-rs listen <écoutes>`. Le frontal HTTPS de la machine lui envoie le
 nom public. Fichiers dans `~/.blossom2/data`. Relancer `./install.sh` pour mettre à jour (fichiers et registre gardés), puis
 `./conformite.sh`.
