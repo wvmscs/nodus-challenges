@@ -137,7 +137,7 @@ cp "$app/LICENSE" "$stage/share/doc/nodusretis-call/licences/moq-auth-LICENSE"
 # libatomic.so.1: Node.js needs it (ldd); a minimal Debian does not always have it.
 # The dynamic loader gives the file it uses (ldd). ldconfig is not in the PATH of a
 # user account on Debian.
-atomic="$(ldd "$stage/bin/nodusretis-call-auth" | awk '$1 == "libatomic.so.1" && $3 ~ /^\// { print $3; exit }')"
+atomic="$(ldd "$stage/bin/nodusretis-call-auth" | awk '$1 == "libatomic.so.1" && $3 ~ /^\// && !n++ { print $3 }')"
 [[ -n "$atomic" ]] || { echo "libatomic.so.1 not found on this machine (Debian: libatomic1)" >&2; exit 1; }
 install -m 0644 "$(realpath "$atomic")" "$stage/lib/nodusretis-call/libatomic.so.1"
 # GCC runtime library: GPL-3.0 with the GCC Runtime Library Exception.
