@@ -140,7 +140,8 @@ atomic="$(ldconfig -p | sed -n 's/.*libatomic\.so\.1 (libc6,x86-64) => //p' | he
 install -m 0644 "$(realpath "$atomic")" "$stage/lib/nodusretis-call/libatomic.so.1"
 # GCC runtime library: GPL-3.0 with the GCC Runtime Library Exception.
 [[ -f /usr/share/doc/libatomic1/copyright ]] \
-  && cp /usr/share/doc/libatomic1/copyright "$stage/share/doc/nodusretis-call/licences/libatomic1-copyright"
+  || { echo "/usr/share/doc/libatomic1/copyright not found: the licence of libatomic.so.1 must go with it" >&2; exit 1; }
+cp /usr/share/doc/libatomic1/copyright "$stage/share/doc/nodusretis-call/licences/libatomic1-copyright"
 
 install -m 0644 "$here"/nodusretis-call-*.service "$stage/share/systemd/user/"
 install -m 0644 "$here/call.env" "$stage/share/doc/nodusretis-call/call.env"

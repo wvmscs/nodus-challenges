@@ -67,5 +67,6 @@ account (`~/.local`), without root:
 - three user services in `share/systemd/user/`, and the model of the settings
   `share/doc/nodusretis-call/call.env`, with the licences.
 
-The services read `~/.config/b2/call.env`. The guide is in nodusretis-org
+The services read `~/.config/b2/call.env`. The private key of the tokens is in
+`~/.config/b2/call/private.env`, which only the access service reads. The guide is in nodusretis-org
 (`servers/README.md`, « Call server without Docker »).

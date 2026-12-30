@@ -12,6 +12,8 @@ Type=exec
 Environment=NODE_ENV=production
 Environment=CALL_AUTH_PORT=40005
 EnvironmentFile=%h/.config/b2/call.env
+# The private key of the tokens (CALL_AUTH_PRIVATE_KEY): only this service reads it.
+EnvironmentFile=%h/.config/b2/call/private.env
 # libatomic.so.1 of the package: a minimal Debian does not always have it.
 Environment=LD_LIBRARY_PATH=%h/.local/lib/nodusretis-call
 ExecStart=%h/.local/bin/nodusretis-call-auth
