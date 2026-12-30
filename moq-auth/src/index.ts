@@ -3,7 +3,10 @@ import { AuthError, validateNip98, type NostrEvent } from "./nostr.js";
 import { base64 } from "./base64.js";
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
-const HOST = process.env.HOST || "0.0.0.0";
+// NodusRetis: by default, IPv6 and IPv4 on one socket ("::"); IPv4 only ("0.0.0.0") when
+// the system has no IPv6. HOST set: this address only.
+const HOST_SET = process.env.HOST || "";
+let HOST = HOST_SET || "::";
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()) || [];
 
 // NodusRetis: the HTTPS proxy. X-Forwarded-For gives the address of the client only when
@@ -309,11 +312,16 @@ async function main() {
     );
   }
   auditLog("server_start", { host: HOST, port: PORT });
-  console.log(`moq-auth starting on ${HOST}:${PORT}`);
-  console.log(`JWKS endpoint: http://${HOST}:${PORT}/.well-known/jwks.json`);
-  console.log(`Auth endpoint: http://${HOST}:${PORT}/auth`);
+  console.log(`moq-auth starting on ${hostPort()}`);
+  console.log(`JWKS endpoint: http://${hostPort()}/.well-known/jwks.json`);
+  console.log(`Auth endpoint: http://${hostPort()}/auth`);
 
   await startNodeServer();
+}
+
+/** HOST:PORT, with an IPv6 address between brackets. */
+function hostPort(): string {
+  return `${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`;
 }
 
 /** The address without the IPv4-mapped IPv6 prefix. */
@@ -342,7 +350,7 @@ async function startNodeServer() {
 
     // Build a Request object from the Node.js request
     const protocol = "http";
-    const host = nodeReq.headers.host || `${HOST}:${PORT}`;
+    const host = nodeReq.headers.host || hostPort();
     const url = `${protocol}://${host}${nodeReq.url}`;
 
     let body: string | undefined;
@@ -384,9 +392,22 @@ async function startNodeServer() {
     nodeRes.end(responseBody);
   });
 
-  server.listen(PORT, HOST, () => {
-    console.log(`Server listening on http://${HOST}:${PORT}`);
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    // No IPv6 in this system: IPv4 only, when the operator did not set HOST.
+    if (!HOST_SET && HOST === "::" && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
+      console.warn(`moq-auth: no IPv6 here (${err.code}); listening on 0.0.0.0 (IPv4 only)`);
+      HOST = "0.0.0.0";
+      server.listen(PORT, HOST);
+      return;
+    }
+    console.error("moq-auth: cannot listen:", err);
+    process.exit(1);
   });
+  server.on("listening", () => {
+    auditLog("server_listening", { host: HOST, port: PORT });
+    console.log(`Server listening on http://${hostPort()}`);
+  });
+  server.listen(PORT, HOST);
 
   return server;
 }
