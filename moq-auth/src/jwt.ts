@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MIT AND GPL-3.0-or-later
 //
 // Changed by NodusRetis: the signing key comes from the environment
-// (MOQ_AUTH_PRIVATE_KEY) instead of a new key at each start.
+// (CALL_AUTH_PRIVATE_KEY or MOQ_AUTH_PRIVATE_KEY) instead of a new key at each start.
 
+import { setting } from "./setting.js";
 import {
   importJWK,
   calculateJwkThumbprint,
@@ -48,9 +49,9 @@ export class TokenService {
    * Must be called before any other method.
    */
   async init(): Promise<void> {
-    const raw = process.env.MOQ_AUTH_PRIVATE_KEY?.trim();
+    const raw = setting("MOQ_AUTH_PRIVATE_KEY")?.trim();
     if (!raw) {
-      throw new Error("MOQ_AUTH_PRIVATE_KEY is not set: give the private key written by \"moq auth generate\"");
+      throw new Error("CALL_AUTH_PRIVATE_KEY (or MOQ_AUTH_PRIVATE_KEY) is not set: give the private key written by \"moq auth generate\"");
     }
     const text = raw.startsWith("{") ? raw : Buffer.from(raw, "base64url").toString("utf8");
     const jwk = JSON.parse(text) as JWK;
