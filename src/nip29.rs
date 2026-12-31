@@ -286,16 +286,21 @@ impl State {
         }
     }
 
-    /// In a server's group, another admin loses its role or is removed only when it is
-    /// absent; an admin may always give up its own role (not the last admin).
+    /// In a server's group and in its channels, another admin loses its role or is
+    /// removed only when it is absent; an admin may always give up its own role (not
+    /// the last admin). In a channel, an admin who shows in the server is present too.
     fn check_absent(&self, g: &Group, by: &str, targets: &[&str], now: u64) -> Result<(), String> {
-        if g.parent.is_some() || by == self.relay_pk {
+        if by == self.relay_pk {
             return Ok(());
         }
+        let period = self.absent_after();
+        let server = g.parent.as_deref().and_then(|p| self.groups.get(p));
         if targets
             .iter()
             .filter(|t| **t != by && g.is_admin(t))
-            .all(|t| g.is_absent(t, now, self.absent_after()))
+            .all(|t| {
+                g.is_absent(t, now, period) && server.is_none_or(|s| s.is_absent(t, now, period))
+            })
         {
             Ok(())
         } else {
@@ -1464,6 +1469,61 @@ mod tests {
         let t = 1000 + 15 * DAY;
         admit(&mut s, &put("p5", ALICE, t, &["p", BOB]), t).unwrap();
         assert!(!s.group("srv").unwrap().is_admin(BOB));
+    }
+
+    #[test]
+    fn a_present_admin_keeps_its_role_in_a_channel() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(&mut s, &put("p1", ALICE, 1001, &["p", BOB, "admin"]), 1001).unwrap();
+        let chan = ev(
+            "c2",
+            ALICE,
+            KIND_CREATE_GROUP,
+            1002,
+            &[&["h", "chan"], &["parent", "srv"], &["private"]],
+        );
+        admit(&mut s, &chan, 1002).unwrap();
+        let add = ev(
+            "p2",
+            ALICE,
+            KIND_PUT_USER,
+            1003,
+            &[&["h", "chan"], &["p", BOB, "admin"]],
+        );
+        admit(&mut s, &add, 1003).unwrap();
+        // Bob shows in the server only: he is present in the channel too.
+        let t = 1000 + 8 * DAY;
+        let here = ev("h1", BOB, KIND_ADMIN_PRESENCE, t, &[&["h", "srv"]]);
+        admit(&mut s, &here, t).unwrap();
+        let t = 1000 + 12 * DAY;
+        let kick = ev(
+            "r1",
+            ALICE,
+            KIND_REMOVE_USER,
+            t,
+            &[&["h", "chan"], &["p", BOB]],
+        );
+        assert!(admit(&mut s, &kick, t).unwrap_err().contains("present"));
+        let strip = ev(
+            "p3",
+            ALICE,
+            KIND_PUT_USER,
+            t,
+            &[&["h", "chan"], &["p", BOB]],
+        );
+        assert!(admit(&mut s, &strip, t).unwrap_err().contains("present"));
+        // Ten days after his last presence, Bob is absent: Alice removes him.
+        let t = 1000 + 18 * DAY;
+        let kick = ev(
+            "r2",
+            ALICE,
+            KIND_REMOVE_USER,
+            t,
+            &[&["h", "chan"], &["p", BOB]],
+        );
+        admit(&mut s, &kick, t).unwrap();
+        assert!(!s.group("chan").unwrap().is_member(BOB));
     }
 
     #[test]
