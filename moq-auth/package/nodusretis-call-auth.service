@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The access service of the call server (moq-auth, Node.js inside). It checks a NIP-98
+# event and gives a token for one room. It reads the settings CALL_AUTH_* of call.env.
+[Unit]
+Description=NodusRetis call server: access service
+Documentation=https://github.com/wvmscs/nodusretis-org/blob/main/servers/README.md
+
+[Service]
+Type=exec
+Environment=NODE_ENV=production
+Environment=CALL_AUTH_PORT=40005
+EnvironmentFile=%h/.config/b2/call.env
+# The private key of the tokens (CALL_AUTH_PRIVATE_KEY): only this service reads it.
+EnvironmentFile=%h/.config/b2/call/private.env
+# libatomic.so.1 of the package: a minimal Debian does not always have it.
+Environment=LD_LIBRARY_PATH=%h/.local/lib/nodusretis-call
+ExecStart=%h/.local/bin/nodusretis-call-auth
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

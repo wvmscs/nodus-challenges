@@ -101,6 +101,19 @@ BLOSSOM2_PUBLIC_URL=https://blossom.example.org ./install.sh
 sinon la construit sur place. Par défaut, la machine publie le serveur sur sa boucle locale,
 `[::1]:8000` puis `127.0.0.1:8000`. L'exploitant choisit ailleurs : `BLOSSOM2_PUBLISH`, `BLOSSOM2_LISTEN`
 (même syntaxe que b2-listen : adresse, nom, `:8000` pour toutes les interfaces, `iface:eth0:8000`,
-socket Unix). En marche, sans redémarrage : `blossom2-rs listen <écoutes>`. Le frontal HTTPS de la machine lui envoie le
+socket Unix).
+
+Attention : avec le pilote réseau `pasta` de Docker rootless et le pilote de ports `implicit`
+(le choix par défaut quand `slirp4netns` n'est pas installé), Docker ne garde pas l'adresse
+de la boucle locale : le port est écouté sur toutes les interfaces IPv4 de la machine
+([RootlessKit, pilotes de ports](https://github.com/rootless-containers/rootlesskit/blob/master/docs/port.md)).
+Avec `BLOSSOM2_TRUSTED_PROXY=*`, tout client peut alors donner un faux `X-Forwarded-For`.
+Vérifiez avec `pgrep -a rootlesskit` : avec `--net=pasta --port-driver=implicit`, passez
+d'abord à `slirp4netns` (`DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns` dans
+`~/.config/systemd/user/docker.service.d/override.conf`, puis
+`systemctl --user daemon-reload && systemctl --user restart docker`), puis vérifiez avec
+`ss -ltn` que la machine écoute ce port seulement sur `127.0.0.1` ou `[::1]` ; ou donnez
+l'adresse du frontal dans `BLOSSOM2_TRUSTED_PROXY` à la place de `*`.
+ En marche, sans redémarrage : `blossom2-rs listen <écoutes>`. Le frontal HTTPS de la machine lui envoie le
 nom public. Fichiers dans `~/.blossom2/data`. Relancer `./install.sh` pour mettre à jour (fichiers et registre gardés), puis
 `./conformite.sh`.
