@@ -48,11 +48,15 @@ impl Files {
         self.lock().len() as u64
     }
 
+    /// Where the blob `sha256` is on disk (`sha256`: 64 hexadecimal characters, checked
+    /// by the caller).
+    pub fn path(&self, sha256: &str) -> PathBuf {
+        self.dir.join(format!("{sha256}.blob"))
+    }
+
     /// Bytes of the blob `sha256`, if the server keeps it.
     pub fn size(&self, sha256: &str) -> Option<u64> {
-        std::fs::metadata(self.dir.join(format!("{sha256}.blob")))
-            .ok()
-            .map(|m| m.len())
+        std::fs::metadata(self.path(sha256)).ok().map(|m| m.len())
     }
 
     /// Deletes the blob `sha256` (asked by its depositor).

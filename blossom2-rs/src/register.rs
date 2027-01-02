@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The register of the server, on disk (SQLite): it survives a restart.
-//! - each deposit: blob, depositor key, time, IP address; kept for the legal duration;
+//! - each deposit: blob, depositor key, time, IP address, type of the file; kept for the
+//!   legal duration;
 //! - the blocked depositor keys (black list): the host or its AI agent changes it;
 //! - the blobs in quarantine: no longer served, kept for an authority;
 //! - the log of each change of the black list and of the quarantine.
@@ -56,6 +57,19 @@ CREATE TABLE IF NOT EXISTS log (
 );
 ";
 
+/// A register of an older version gets the columns it lacks.
+fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let has_mime = c
+        .prepare("SELECT 1 FROM pragma_table_info('deposits') WHERE name = 'mime'")?
+        .exists([])?;
+    if !has_mime {
+        // The type of the file, as the depositor gave it (or as found in its first
+        // bytes). NULL: a deposit of an older version.
+        c.execute_batch("ALTER TABLE deposits ADD COLUMN mime TEXT")?;
+    }
+    Ok(())
+}
+
 impl Register {
     /// Opens (or creates) the register at `path`.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -63,6 +77,7 @@ impl Register {
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.execute_batch(SCHEMA)?;
+        migrate(&c)?;
         Ok(Register {
             db: Arc::new(Mutex::new(c)),
         })
@@ -73,6 +88,7 @@ impl Register {
     pub fn in_memory() -> Self {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();
+        migrate(&c).unwrap();
         Register {
             db: Arc::new(Mutex::new(c)),
         }
@@ -82,12 +98,33 @@ impl Register {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn record_deposit(&self, sha256: &str, pubkey: &str, ip: &str) -> rusqlite::Result<()> {
+    pub fn record_deposit(
+        &self,
+        sha256: &str,
+        pubkey: &str,
+        ip: &str,
+        mime: &str,
+    ) -> rusqlite::Result<()> {
         self.lock().execute(
-            "INSERT INTO deposits (sha256, pubkey, at, ip) VALUES (?1, ?2, ?3, ?4)",
-            params![sha256, pubkey, now() as i64, ip],
+            "INSERT INTO deposits (sha256, pubkey, at, ip, mime) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![sha256, pubkey, now() as i64, ip, mime],
         )?;
         Ok(())
+    }
+
+    /// The type of the blob: the one of its last deposit not deleted (a blob can have
+    /// several depositors). `None`: no such deposit, or a deposit of an older version.
+    pub fn mime(&self, sha256: &str) -> Option<String> {
+        self.lock()
+            .query_row(
+                "SELECT mime FROM deposits WHERE sha256 = ?1 AND deleted_at IS NULL
+                 AND mime IS NOT NULL ORDER BY at DESC, rowid DESC LIMIT 1",
+                params![sha256],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
     }
 
     /// `pubkey` deposited `sha256` and did not delete it.

@@ -17,6 +17,7 @@
 mod auth;
 mod check;
 mod listen;
+mod media;
 mod metrics;
 mod register;
 mod rules;
@@ -252,8 +253,8 @@ async fn rules(g: Guard, req: Request, next: Next) -> Response {
     if path == "/upload" && method == Method::PUT {
         return upload(&g, peer, req, next).await;
     }
-    let blob = path.trim_start_matches('/');
-    let sha = blob
+    let name = path.trim_start_matches('/');
+    let sha = name
         .split('.')
         .next()
         .unwrap_or_default()
@@ -265,15 +266,37 @@ async fn rules(g: Guard, req: Request, next: Next) -> Response {
         if method == Method::DELETE {
             return delete(&g, &sha, req.headers());
         }
-        if method == Method::GET {
-            let r = next.run(req).await;
-            if r.status().is_success() {
-                Counters::add(&g.metrics.downloads, 1);
-            }
-            return r;
+        if method == Method::GET || method == Method::HEAD {
+            return blob(&g, &sha, method == Method::GET, req).await;
         }
     }
     next.run(req).await
+}
+
+/// The type the server gives back for the blob `sha`: the type of its deposit, else the
+/// type found in its first bytes; only the types of [`media::SERVED`].
+fn kind(g: &Guard, sha: &str) -> &'static str {
+    match g.register.mime(sha) {
+        Some(t) => media::served(&t),
+        None => media::served(media::sniff(&media::head(&g.files.path(sha)))),
+    }
+}
+
+/// BUD-01 `GET` and `HEAD /<sha256>`: the file with its type, whole or a byte range.
+/// `sha` is 64 hexadecimal characters and not in quarantine (checked before).
+async fn blob(g: &Guard, sha: &str, get: bool, req: Request) -> Response {
+    if g.files.size(sha).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let r = media::serve(&g.files.path(sha), kind(g, sha), req).await;
+    if get {
+        match r.status() {
+            StatusCode::OK => Counters::add(&g.metrics.downloads, 1),
+            StatusCode::PARTIAL_CONTENT => Counters::add(&g.metrics.range_requests, 1),
+            _ => {}
+        }
+    }
+    r
 }
 
 /// What the server says to a file of `size` bytes, as a refusal or the bits asked.
@@ -330,6 +353,7 @@ async fn upload(g: &Guard, peer: Option<IpAddr>, req: Request, next: Next) -> Re
         );
     }
     let ip = client_ip(g, peer, req.headers());
+    let given = media::given(req.headers().get(axum::http::header::CONTENT_TYPE));
     let (parts, body) = req.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, g.rules.max_file as usize).await else {
         return refuse(g, StatusCode::PAYLOAD_TOO_LARGE, "too large");
@@ -346,11 +370,13 @@ async fn upload(g: &Guard, peer: Option<IpAddr>, req: Request, next: Next) -> Re
         return refuse(g, StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS, "quarantined");
     }
     let n = bytes.len() as u64;
+    let bytes_head = bytes.slice(..bytes.len().min(16));
     let r = next
         .run(Request::from_parts(parts, Body::from(bytes)))
         .await;
     if r.status().is_success() {
-        if let Err(e) = g.register.record_deposit(&sha, &ev.pubkey, &ip) {
+        let mime = given.unwrap_or_else(|| media::sniff(&bytes_head).to_string());
+        if let Err(e) = g.register.record_deposit(&sha, &ev.pubkey, &ip, &mime) {
             tracing::error!("register: {e}");
         }
         Counters::add(&g.metrics.uploads, 1);
@@ -420,7 +446,7 @@ fn list(g: &Guard, key: &str, headers: &HeaderMap) -> Response {
                 "url": format!("{}/{sha}", g.public_url),
                 "sha256": sha,
                 "size": size,
-                "type": "application/octet-stream",
+                "type": kind(g, &sha),
                 "uploaded": at,
             }))
         })

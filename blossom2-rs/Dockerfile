@@ -3,7 +3,7 @@
 # blossom2-rs in a container, for Docker rootless (install.sh).
 # Built for each platform on the machine's own architecture, by cross-compilation: no
 # emulation (no QEMU). The last stage runs nothing (no RUN): it only copies files.
-FROM --platform=$BUILDPLATFORM rust:1.92-slim-bookworm AS build
+FROM --platform=$BUILDPLATFORM rust:1.96-slim-bookworm AS build
 ARG BUILDARCH
 ARG TARGETARCH
 COPY xcargo /usr/local/bin/xcargo

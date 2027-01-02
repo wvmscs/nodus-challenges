@@ -33,7 +33,10 @@ pub struct Ready {
 pub struct Counters {
     pub uploads: AtomicU64,
     pub uploaded_bytes: AtomicU64,
+    /// Files served whole (200).
     pub downloads: AtomicU64,
+    /// Parts of files served (206): a video player asks several parts for one reading.
+    pub range_requests: AtomicU64,
     pub deletions: AtomicU64,
     refusals: Mutex<BTreeMap<String, u64>>,
     /// Requests in each bucket of [`BOUNDS`] (the last one: above every bound).
@@ -136,8 +139,14 @@ impl Counters {
         one(
             "blossom2_downloads",
             "counter",
-            "Blobs served.",
+            "Blobs served whole (a request without a byte range).",
             g(&self.downloads),
+        );
+        one(
+            "blossom2_range_requests",
+            "counter",
+            "Parts of blobs served (a request with a byte range).",
+            g(&self.range_requests),
         );
         one(
             "blossom2_deletions",
