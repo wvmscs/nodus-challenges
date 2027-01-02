@@ -27,16 +27,19 @@ nodus-retis. Do not change it here: change the source, then run
   `THIRD_PARTY.md`). A file that cannot hold a comment (JSON…) goes into `REUSE.toml`.
   `reuse lint` must pass.
 - **Rule 2.** **No warnings**: `cargo fmt` and `clippy -D warnings` clean.
-- **Rule 3.** **Rust 1.92 minimum** (workspace `rust-version`); no pinned toolchain
+- **Rule 3.** **Rust 1.96 minimum** (workspace `rust-version`); no pinned toolchain
   (`rust-toolchain.toml`) without a reason documented in `docs/decisions/`.
 - **Rule 5.** **Secrets only through the environment** (`B2_NOSTR_RELAYS`,
   `B2_MATRIX_TOKEN`, `B2_DISCORD_TOKEN`, `B2_PIN`, `B2_ADMIN_KEY`, `B2_WEB_CODE`, `B2_CONTROL_KEY`, `B2_AI_KEY`): never in code, `config.toml`, tests,
   logs or commit messages. Test fleet host names stay in `~/.config/b2/parc.toml` and
   `~/.ssh/config`, outside the repository.
-- **Rule 6.** Security: Tor is a user setting (yes or no), **on by default**. Internet exchanges
+- **Rule 6.** Security: Tor is a setting of the node (yes or no), **on by default**. The administrator
+  of the node sets it; the other profiles see it. Internet exchanges
   (Nostr) go through Tor, except in cases that are documented and that the user is told
-  about first (e.g. map data). The user can always choose not to use Tor. The app never
-  refuses to start because Tor is not available. Unless the user chose otherwise, the
+  about first (e.g. map data). The administrator can always choose not to use Tor. For
+  voice calls only, every user can choose a call without Tor (one call, or every call).
+  The app never
+  refuses to start because Tor is not available. Unless the administrator chose otherwise, the
   Internet exchanges wait until Tor is back: B2 never falls back to a direct connection.
   Tor encrypts nothing: it hides the link between the
   sender's IP address and the receiver, and the network operator can see that Tor is

@@ -379,7 +379,8 @@ fn v13_the_register_survives_a_restart() {
     let dir = Dir::new();
     let path = std::path::Path::new(dir.path()).join("register.sqlite");
     let r = Register::open(&path).unwrap();
-    r.record_deposit(&"a".repeat(64), "k", "192.0.2.1").unwrap();
+    r.record_deposit(&"a".repeat(64), "k", "192.0.2.1", "video/mp4")
+        .unwrap();
     r.block("bad", "agent", "flood").unwrap();
     drop(r);
     let r = Register::open(&path).unwrap();
@@ -409,4 +410,256 @@ fn v14_the_client_address_comes_from_the_declared_front_only() {
     assert_eq!(client_ip(&declared, Some(front), &h), "198.51.100.7");
     assert_eq!(client_ip(&declared, Some(other), &h), "10.0.2.5");
     assert_eq!(client_ip(&g(None), Some(other), &h), "198.51.100.7");
+}
+
+fn put_typed(signer: &Signer, data: &'static [u8], kind: Option<&str>) -> Request<Body> {
+    let mut r = put(signer, &sha(data), data);
+    if let Some(k) = kind {
+        r.headers_mut().insert("content-type", k.parse().unwrap());
+    }
+    r
+}
+
+fn with(mut r: Request<Body>, name: &'static str, value: &str) -> Request<Body> {
+    r.headers_mut().insert(name, value.parse().unwrap());
+    r
+}
+
+fn head(x: &str) -> Request<Body> {
+    Request::head(format!("/{x}")).body(Body::empty()).unwrap()
+}
+
+fn header(r: &Response, name: &str) -> String {
+    r.headers()
+        .get(name)
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default()
+}
+
+const MP4: &[u8] = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41 video";
+
+#[tokio::test]
+async fn v15_get_and_head_give_the_type_of_the_deposit() {
+    let s = server(no_pow());
+    let a = Signer::generate();
+    let data: &'static [u8] = b"not a video";
+    let h = sha(data);
+    assert_eq!(
+        send(&s, put_typed(&a, data, Some("Video/MP4; codecs=avc1")))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    for r in [send(&s, get(&h)).await, send(&s, head(&h)).await] {
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(header(&r, "content-type"), "video/mp4");
+        assert_eq!(header(&r, "x-content-type-options"), "nosniff");
+        assert_eq!(header(&r, "content-length"), data.len().to_string());
+    }
+    let j = body_json(send(&s, list(&a, &a.public_key_hex())).await).await;
+    assert_eq!(j[0]["type"], "video/mp4");
+}
+
+#[tokio::test]
+async fn v16_the_type_survives_a_restart() {
+    let dir = Dir::new();
+    let path = std::path::Path::new(dir.path()).join("register.sqlite");
+    let a = Signer::generate();
+    let start = || {
+        app(
+            no_pow(),
+            Files::open(dir.path()).unwrap(),
+            Records::default(),
+            Register::open(&path).unwrap(),
+            "http://localhost",
+            None,
+        )
+    };
+    let r = start()
+        .oneshot(put_typed(&a, b"movie", Some("video/quicktime")))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = start().oneshot(get(&sha(b"movie"))).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(header(&r, "content-type"), "video/quicktime");
+}
+
+#[tokio::test]
+async fn v17_without_a_type_the_first_bytes_decide() {
+    let s = server(no_pow());
+    let a = Signer::generate();
+    send(&s, put_typed(&a, MP4, None)).await;
+    let r = send(&s, get(&sha(MP4))).await;
+    assert_eq!(header(&r, "content-type"), "video/mp4");
+    // `application/octet-stream` says nothing: the first bytes decide too.
+    let png: &'static [u8] = b"\x89PNG\r\n\x1a\n....";
+    send(&s, put_typed(&a, png, Some("application/octet-stream"))).await;
+    let r = send(&s, get(&sha(png))).await;
+    assert_eq!(header(&r, "content-type"), "image/png");
+}
+
+#[tokio::test]
+async fn v18_a_type_that_runs_as_a_page_goes_out_as_bytes() {
+    let s = server(no_pow());
+    let a = Signer::generate();
+    for (data, kind) in [
+        (&b"<html><script>1</script></html>"[..], "text/html"),
+        (&b"<svg onload=1></svg>"[..], "image/svg+xml"),
+        (&b"<x/>"[..], "application/xml"),
+        (&b"x"[..], "application/x-unknown"),
+    ] {
+        let data: &'static [u8] = data;
+        assert_eq!(
+            send(&s, put_typed(&a, data, Some(kind))).await.status(),
+            StatusCode::OK
+        );
+        let r = send(&s, get(&sha(data))).await;
+        assert_eq!(
+            header(&r, "content-type"),
+            "application/octet-stream",
+            "{kind}"
+        );
+        assert_eq!(header(&r, "x-content-type-options"), "nosniff");
+    }
+}
+
+#[tokio::test]
+async fn v19_a_byte_range_is_served_and_counted_apart() {
+    let dir = Dir::new();
+    let (app, metrics) = apps(
+        no_pow(),
+        Files::open(dir.path()).unwrap(),
+        Records::default(),
+        Register::in_memory(),
+        "http://localhost",
+        None,
+    );
+    let a = Signer::generate();
+    let h = sha(MP4);
+    app.clone()
+        .oneshot(put_typed(&a, MP4, Some("video/mp4")))
+        .await
+        .unwrap();
+    let r = app
+        .clone()
+        .oneshot(with(get(&h), "range", "bytes=0-1"))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        header(&r, "content-range"),
+        format!("bytes 0-1/{}", MP4.len())
+    );
+    assert_eq!(header(&r, "content-type"), "video/mp4");
+    assert_eq!(header(&r, "x-content-type-options"), "nosniff");
+    let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(&b[..], &MP4[..2]);
+    let r = app.clone().oneshot(get(&h)).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(header(&r, "accept-ranges"), "bytes");
+    // A HEAD counts nothing.
+    app.clone().oneshot(head(&h)).await.unwrap();
+    let mut m = Request::get("/metrics").body(Body::empty()).unwrap();
+    m.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+    let r = metrics.oneshot(m).await.unwrap();
+    let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    let text = String::from_utf8(b.to_vec()).unwrap();
+    assert!(text.contains("blossom2_downloads_total 1\n"), "{text}");
+    assert!(text.contains("blossom2_range_requests_total 1\n"), "{text}");
+}
+
+#[tokio::test]
+async fn v20_a_blob_in_quarantine_is_refused_before_any_byte_range() {
+    let s = server(no_pow());
+    let a = Signer::generate();
+    let h = sha(MP4);
+    send(&s, put_typed(&a, MP4, None)).await;
+    s.register.quarantine(&h, "host", "authority").unwrap();
+    let r = send(&s, with(get(&h), "range", "bytes=0-1")).await;
+    assert_eq!(r.status(), StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS);
+    let r = send(&s, head(&h)).await;
+    assert_eq!(r.status(), StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS);
+}
+
+#[test]
+fn v21_a_register_of_an_older_version_gets_the_type_column() {
+    let dir = Dir::new();
+    let path = std::path::Path::new(dir.path()).join("register.sqlite");
+    let h = "b".repeat(64);
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE deposits (sha256 TEXT NOT NULL, pubkey TEXT NOT NULL,
+             at INTEGER NOT NULL, ip TEXT NOT NULL, deleted_at INTEGER);",
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO deposits (sha256, pubkey, at, ip) VALUES (?1, 'k', 1, '192.0.2.1')",
+            [&h],
+        )
+        .unwrap();
+    }
+    let r = Register::open(&path).unwrap();
+    assert!(r.holds(&h, "k"));
+    assert_eq!(r.mime(&h), None);
+    r.record_deposit(&h, "k2", "192.0.2.2", "audio/ogg")
+        .unwrap();
+    assert_eq!(r.mime(&h).as_deref(), Some("audio/ogg"));
+    // Opened again: no second column.
+    drop(r);
+    Register::open(&path).unwrap();
+}
+
+#[test]
+fn v22_the_brand_of_an_iso_media_file_decides_its_type() {
+    let iso = |brand: &[u8; 4]| {
+        let mut d = b"\x00\x00\x00\x18ftyp".to_vec();
+        d.extend_from_slice(brand);
+        d.extend_from_slice(b"\x00\x00\x00\x00");
+        d
+    };
+    for (brand, kind) in [
+        (b"avif", "image/avif"),
+        (b"avis", "image/avif"),
+        (b"heic", "image/heic"),
+        (b"heix", "image/heic"),
+        (b"mif1", "image/heic"),
+        (b"M4A ", "audio/mp4"),
+        (b"qt  ", "video/quicktime"),
+        (b"isom", "video/mp4"),
+        (b"iso2", "video/mp4"),
+        (b"mp41", "video/mp4"),
+        (b"mp42", "video/mp4"),
+        (b"avc1", "video/mp4"),
+        (b"dash", "video/mp4"),
+        (b"crx ", "application/octet-stream"),
+    ] {
+        assert_eq!(media::sniff(&iso(brand)), kind, "{brand:?}");
+    }
+    for (data, kind) in [
+        (&b"\xFF\xD8\xFF\xE0"[..], "image/jpeg"),
+        (b"GIF89a", "image/gif"),
+        (b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+        (b"%PDF-1.7", "application/pdf"),
+        (b"\x1A\x45\xDF\xA3", "video/webm"),
+        (b"ID3\x04", "audio/mpeg"),
+        (b"OggS", "audio/ogg"),
+        (b"<svg", "application/octet-stream"),
+        (b"", "application/octet-stream"),
+    ] {
+        assert_eq!(media::sniff(data), kind);
+    }
+}
+
+#[test]
+fn v23_a_given_type_is_cleaned() {
+    let v = |s: &str| media::given(Some(&s.parse().unwrap()));
+    assert_eq!(v(" Image/PNG ; q=1").as_deref(), Some("image/png"));
+    assert_eq!(v("application/octet-stream"), None);
+    assert_eq!(v("nothing"), None);
+    assert_eq!(v("a/b c"), None);
+    assert_eq!(v(&format!("video/{}", "x".repeat(100))), None);
+    assert_eq!(media::given(None), None);
 }

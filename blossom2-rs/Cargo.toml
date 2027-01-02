@@ -5,7 +5,7 @@ name = "blossom2-rs"
 description = "The Blossom server of NodusRetis (B2): blossom-rs with the operation rules of B2 (proof of work, total limit, retention, saturation, register, blocked keys, quarantine)"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.96"
 license = "GPL-3.0-or-later"
 publish = false
 
@@ -31,7 +31,9 @@ sha2 = "0.10"
 hex = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The files served with their type and with requests of byte ranges (media.rs).
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
 
 [dev-dependencies]
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }

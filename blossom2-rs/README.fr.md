@@ -20,6 +20,14 @@ contenu. Version de référence : [`README.md`](README.md).
 - Autorisation : type 24242 seul, `expiration` obligatoire, balise `x` = empreinte du
   fichier ; NIP-98 refusé. Un refus donne sa raison dans `X-Reason`.
 - Pas de `/mirror`, `/media` ni `/status`.
+- Type du fichier (BUD-01) : le serveur garde le type donné au dépôt ; sans type (ou
+  `application/octet-stream`), les premiers octets décident. Le registre le garde : il
+  survit au redémarrage. `GET`, `HEAD` et `GET /list/<clé>` le rendent, seulement pour
+  les images (sauf SVG), la vidéo, l'audio, le PDF et le texte brut ; sinon
+  `application/octet-stream`. Chaque fichier porte `X-Content-Type-Options: nosniff`.
+- Intervalles d'octets (`Range`) : réponse 206, nécessaire au lecteur vidéo d'iOS.
+  Compteurs : `blossom2_downloads_total` (fichier entier), `blossom2_range_requests_total`
+  (partie de fichier).
 
 ## Ce qu'a l'hébergeur
 

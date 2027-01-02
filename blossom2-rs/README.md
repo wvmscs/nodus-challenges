@@ -33,6 +33,18 @@ French version: [`README.fr.md`](README.fr.md).
   `created_at` at most 60 s ahead, an `x` tag equal to the hash of the body. NIP-98 is
   refused.
 - Not offered: `/mirror` (the server fetches nothing for a client), `/media`, `/status`.
+- **Type of a file** (BUD-01): the server keeps the type given at the upload
+  (`Content-Type`). When the client gives no type, or `application/octet-stream`, the
+  first bytes of the file decide. The register keeps the type, so it survives a restart.
+  `GET`, `HEAD` and `GET /list/<key>` give it back.
+- The server gives back only these types: `image/png`, `image/jpeg`, `image/gif`,
+  `image/webp`, `image/avif`, `image/heic`, `video/mp4`, `video/quicktime`, `video/webm`,
+  `audio/mpeg`, `audio/mp4`, `audio/ogg`, `audio/webm`, `application/pdf`, `text/plain`.
+  Any other type goes out as `application/octet-stream`. Reason: a browser opens HTML,
+  SVG or XML as a page of the server's domain. Each file also carries
+  `X-Content-Type-Options: nosniff`.
+- **Byte ranges** (BUD-01, `Range`): the server answers 206 with a part of the file. A
+  video player on iOS needs it.
 
 ## What the host has
 
@@ -59,7 +71,9 @@ docker exec blossom2 blossom2-rs blocked
   metrics), never on those of `BLOSSOM2_LISTEN` (404). `blossom2-rs metrics` reads them.
   Space (`blossom2_bytes_used`, `blossom2_bytes_max`, `blossom2_blobs`), host lists
   (`blossom2_blocked_keys`, `blossom2_quarantined`), counters (`blossom2_uploads_total`,
-  `blossom2_uploaded_bytes_total`, `blossom2_downloads_total`, `blossom2_deletions_total`,
+  `blossom2_uploaded_bytes_total`, `blossom2_downloads_total` (files served whole),
+  `blossom2_range_requests_total` (parts of files served: a video player asks several
+  parts for one reading), `blossom2_deletions_total`,
   `blossom2_refusals_total{reason}`), request duration (`blossom2_request_seconds`,
   histogram), state (`blossom2_ready{part="register"|"data"}`: 1 when it works),
   `blossom2_build_info{version,commit}`.
