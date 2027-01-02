@@ -663,3 +663,21 @@ fn v23_a_given_type_is_cleaned() {
     assert_eq!(v(&format!("video/{}", "x".repeat(100))), None);
     assert_eq!(media::given(None), None);
 }
+
+#[tokio::test]
+async fn v24_the_preflight_says_how_long_a_file_is_kept() {
+    let s = server(Rules {
+        keep: std::time::Duration::from_secs(9 * 86_400),
+        ..no_pow()
+    });
+    let r = send(
+        &s,
+        Request::head("/upload")
+            .header("x-content-length", "3")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["x-keep-days"], "9");
+}
