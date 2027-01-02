@@ -99,6 +99,9 @@ file? » (BUD-06), list and delete by the depositor (BUD-12, BUD-02). The server
 nothing by itself (no `/mirror`). It reads its settings from the command line or the
 environment, and the file `listen` of the folder of the files.
 
+A yes to « would you take this file? » carries the header `X-Keep-Days`: the days the
+server keeps a file (`BLOSSOM2_KEEP_DAYS`). The B2 app shows it to the sender of a link.
+
 ### Data kept and updates
 
 | Data | Where | Updated |
