@@ -74,9 +74,9 @@ struct Args {
     /// Days the register keeps a deposit (the legal duration).
     #[arg(long, env = "BLOSSOM2_REGISTER_DAYS", default_value_t = 365)]
     register_days: u64,
-    /// The HTTPS front: addresses whose `X-Forwarded-For` gives the IP address of the
-    /// client, comma-separated; `*`: any address (the port is reachable only from the
-    /// machine itself).
+    /// The HTTPS front, comma-separated: when set, only these addresses may connect, and
+    /// their `X-Forwarded-For` gives the IP address of the client. `*` or empty: any
+    /// address. A Unix socket is always accepted.
     #[arg(long, env = "BLOSSOM2_TRUSTED_PROXY", default_value = "")]
     trusted_proxy: String,
     /// One file, at most, in MiB.
@@ -193,23 +193,34 @@ fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// True when a request from `peer` may come in. When `BLOSSOM2_TRUSTED_PROXY` is set,
+/// only the front may connect: a client that goes around it could give any address in
+/// `X-Forwarded-For`. A local endpoint (Unix socket) has no IP address: its access rights
+/// choose who connects, so it is accepted.
+fn accepts(g: &Guard, peer: Option<IpAddr>) -> bool {
+    // A socket that listens on [::] gives an IPv4 peer as ::ffff:a.b.c.d. Compare the plain
+    // IPv4 address.
+    match (&g.trusted, peer.map(|ip| ip.to_canonical())) {
+        (Some(list), Some(ip)) => list.contains(&ip),
+        _ => true,
+    }
+}
+
 /// The IP address of the client: the one the HTTPS front gives in `X-Forwarded-For`
 /// (the last one: the front adds it at the end) when the request comes from the front,
 /// else the address of the connection.
 fn client_ip(g: &Guard, peer: Option<IpAddr>, headers: &HeaderMap) -> String {
-    let from_front = match (&g.trusted, peer) {
-        (None, _) => true,
-        (Some(list), Some(ip)) => list.contains(&ip),
-        (Some(_), None) => false,
-    };
-    if from_front {
+    // A socket that listens on [::] gives an IPv4 peer as ::ffff:a.b.c.d. Compare and give
+    // the plain IPv4 address.
+    let peer = peer.map(|ip| ip.to_canonical());
+    if accepts(g, peer) {
         if let Some(ip) = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse::<IpAddr>().ok())
         {
-            return ip.to_string();
+            return ip.to_canonical().to_string();
         }
     }
     peer.map(|ip| ip.to_string())
@@ -233,6 +244,13 @@ async fn rules(g: Guard, req: Request, next: Next) -> Response {
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip());
+    if !accepts(&g, peer) {
+        let from = peer
+            .map(|ip| ip.to_canonical().to_string())
+            .unwrap_or_default();
+        tracing::warn!("request refused from {from}: not in BLOSSOM2_TRUSTED_PROXY");
+        return refuse(&g, StatusCode::FORBIDDEN, "connect through the HTTPS front");
+    }
     // Not offered: the server fetches nothing for a client, transforms nothing (the
     // files are encrypted), and its state is for the host (`/metrics`, on its own
     // endpoints).
@@ -496,7 +514,10 @@ fn trusted(spec: &str) -> Result<Option<Vec<IpAddr>>, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| {
-            s.parse()
+            s.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<IpAddr>()
+                .map(|ip| ip.to_canonical())
                 .map_err(|_| format!("BLOSSOM2_TRUSTED_PROXY: {s}?"))
         })
         .collect::<Result<Vec<_>, _>>()

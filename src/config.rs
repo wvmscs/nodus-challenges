@@ -62,8 +62,9 @@ pub struct Network {
     #[serde(default)]
     pub metrics_listen: Option<String>,
     pub remote_ip_header: Option<String>, // retrieve client IP from this HTTP header if present
-    /// Addresses of the HTTPS front, comma-separated (IPv4 or IPv6); only from them is
-    /// `remote_ip_header` read. `*` or not set: from any address.
+    /// Addresses of the HTTPS front, comma-separated (IPv4 or IPv6). When set, only they
+    /// may connect, and only from them is `remote_ip_header` read. `*` or not set: any
+    /// address.
     #[serde(default)]
     pub trusted_proxy: Option<String>,
     pub ping_interval_seconds: u32,

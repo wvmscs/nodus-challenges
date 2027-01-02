@@ -140,10 +140,15 @@ port = 8080
 #remote_ip_header = "x-forwarded-for"
 #remote_ip_header = "cf-connecting-ip"
 
-# Addresses of the HTTPS front, comma-separated (IPv4 or IPv6): only from them is
-# remote_ip_header read (its last address); from any other address, the relay uses
-# the address of the connection. "*" or not set: from any address. SIGHUP applies a
+# Addresses of the HTTPS front, comma-separated (IPv4 or IPv6). When set, only the
+# front may connect: the relay refuses a connection from any other address, and logs
+# "connection refused from <address>". From the front, remote_ip_header is read (its
+# last address). A Unix socket or a pipe is always accepted. "*" or not set: any
+# address may connect, and remote_ip_header is read from any address. SIGHUP applies a
 # change at once.
+# The relay must see the real address of the front. Rootless Docker with its default
+# network settings shows every connection as coming from its own gateway: set this only
+# after you correct that (see README.md), or every client is refused.
 #trusted_proxy = "192.0.2.10,2001:db8::10"
 
 # Websocket ping interval in seconds, defaults to 5 minutes

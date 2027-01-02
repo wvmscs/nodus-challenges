@@ -3,8 +3,8 @@
 //! What the HTTPS front (the proxy in front of the relay) may tell the relay:
 //! - the names the relay answers to: `[info] relay_url` and `[info] relay_aliases`. NIP-42
 //!   accepts an AUTH for any of them; NIP-11 gives the one the client asked for;
-//! - the addresses of the front: only from them is `[network] remote_ip_header` read
-//!   (`[network] trusted_proxy`).
+//! - the addresses of the front (`[network] trusted_proxy`): when it is set, only the front
+//!   may connect, and only from it is `[network] remote_ip_header` read.
 //!
 //! Set at the start and again on SIGHUP: a change applies at once, without a restart.
 
@@ -39,7 +39,8 @@ fn trusted(spec: Option<&str>) -> Result<Option<Vec<IpAddr>>, String> {
         .map(|s| {
             s.trim_start_matches('[')
                 .trim_end_matches(']')
-                .parse()
+                .parse::<IpAddr>()
+                .map(|ip| ip.to_canonical())
                 .map_err(|_| format!("network.trusted_proxy: {s:?} is not an IP address"))
         })
         .collect::<Result<Vec<_>, _>>()
@@ -112,21 +113,39 @@ pub fn url_for_host(host: Option<&str>) -> Option<String> {
     .flatten()
 }
 
-/// The address of the client: the last address of `header` (the front adds it at the end)
-/// when the connection comes from the front, else the address of the connection.
+/// True when a connection from `peer` may come in.
+///
+/// When `trusted_proxy` is set, only the front may connect. A client that goes around the
+/// front could give any address in `remote_ip_header`, so its connection is refused.
+/// A local endpoint (Unix socket, pipe) has no IP address: its access rights choose who
+/// connects, so it is accepted.
 #[must_use]
-pub fn client_ip(peer: IpAddr, header: Option<&str>) -> String {
-    let from_front =
-        with(|f| f.trusted.as_ref().is_none_or(|list| list.contains(&peer))).unwrap_or(true);
-    if from_front {
+pub fn accepts(peer: Option<IpAddr>) -> bool {
+    let Some(peer) = peer else { return true };
+    // A socket that listens on [::] gives an IPv4 peer as ::ffff:a.b.c.d. Compare the plain
+    // IPv4 address.
+    let peer = peer.to_canonical();
+    with(|f| f.trusted.as_ref().is_none_or(|list| list.contains(&peer))).unwrap_or(true)
+}
+
+/// The address of the client: the last address of `header` (the front adds it at the end)
+/// when the connection comes from the front, else the address of the connection. A local
+/// endpoint (`None`) is a front: the header gives the client.
+#[must_use]
+pub fn client_ip(peer: Option<IpAddr>, header: Option<&str>) -> String {
+    let peer = peer.map(|ip| ip.to_canonical());
+    if accepts(peer) {
         if let Some(ip) = header
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse::<IpAddr>().ok())
         {
-            return ip.to_string();
+            return ip.to_canonical().to_string();
         }
     }
-    peer.to_string()
+    peer.map_or_else(
+        || std::net::Ipv6Addr::LOCALHOST.to_string(),
+        |ip| ip.to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -154,13 +173,25 @@ mod tests {
         let front: IpAddr = "2001:db8::10".parse().unwrap();
         let other: IpAddr = "192.0.2.99".parse().unwrap();
         let h = Some("203.0.113.9, 198.51.100.7");
-        assert_eq!(client_ip(front, h), "198.51.100.7");
-        assert_eq!(client_ip(other, h), "192.0.2.99");
-        assert_eq!(client_ip(front, Some("not an ip")), "2001:db8::10");
+        assert!(accepts(Some(front)));
+        assert!(!accepts(Some(other)));
+        assert!(accepts(None));
+        assert_eq!(client_ip(Some(front), h), "198.51.100.7");
+        assert_eq!(client_ip(None, h), "198.51.100.7");
+        assert_eq!(client_ip(None, None), "::1");
+        assert_eq!(client_ip(Some(front), Some("not an ip")), "2001:db8::10");
+        // An IPv4 proxy seen through a socket on [::] (::ffff:a.b.c.d) is still the proxy,
+        // and an IPv4 client is given as a plain IPv4 address.
+        let mapped: IpAddr = "::ffff:192.0.2.10".parse().unwrap();
+        assert!(accepts(Some(mapped)));
+        assert_eq!(client_ip(Some(mapped), h), "198.51.100.7");
+        let mapped_other: IpAddr = "::ffff:192.0.2.99".parse().unwrap();
+        assert!(!accepts(Some(mapped_other)));
         s.network.trusted_proxy = Some("proxy".into());
         assert!(check(&s).is_err());
         s.network.trusted_proxy = Some("*".into());
         set(&s).unwrap();
-        assert_eq!(client_ip(other, h), "198.51.100.7");
+        assert!(accepts(Some(other)));
+        assert_eq!(client_ip(Some(other), h), "198.51.100.7");
     }
 }
