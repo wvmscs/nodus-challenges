@@ -92,6 +92,12 @@ struct Invite {
     event: String,
     /// It serves until it is withdrawn (tag `reusable`, B2), not once.
     reusable: bool,
+    /// Who made it (hex key): its codes are withdrawn when it is no longer an admin
+    /// or a moderator.
+    by: String,
+    /// When the relay first took it (s): a member removed after this time does not
+    /// come back with it.
+    since: u64,
 }
 
 /// One group and its state.
@@ -122,6 +128,12 @@ pub struct Group {
     import_until: Option<u64>,
     /// The group this one is a channel of (tag `parent` of its creation).
     pub parent: Option<String>,
+    /// A channel with its own member list (tag `b2-reserved` of its creation): the
+    /// relay does not put the server's members in it.
+    pub reserved: bool,
+    /// When each key was last removed (9001), in s: an invite code made before that
+    /// time does not let it in again.
+    removed: BTreeMap<String, u64>,
     /// When the group was deleted (9008). It takes no new event, and is erased
     /// `delete_after_days` later.
     pub deleted_at: Option<u64>,
@@ -136,6 +148,18 @@ pub struct Group {
 }
 
 impl Group {
+    /// Withdraws the codes made by `pk` when it is no longer an admin or a moderator
+    /// of the group. The members it let in stay.
+    fn withdraw_codes_of(&mut self, pk: &str) {
+        let keeps = self
+            .admins
+            .get(pk)
+            .is_some_and(|r| r.iter().any(|r| r == "admin" || r == "moderator"));
+        if !keeps {
+            self.invites.retain(|_, i| i.by != pk);
+        }
+    }
+
     fn is_member(&self, pk: &str) -> bool {
         self.members.contains(pk) || self.admins.contains_key(pk)
     }
@@ -194,8 +218,13 @@ pub struct Outcome {
     pub hide: Vec<String>,
     /// A group was deleted: hide all its events (9008).
     pub deleted_group: Option<String>,
-    /// A member joined with an invite code: the relay issues a put-user.
-    pub put_user: Option<(String, String)>,
+    /// Put-users the relay issues: group, member, roles. A member who joined with an
+    /// invite code is put in the server's group; every new member of a server (after a
+    /// `join`, or put in by an admin) is put in each open channel of it; the members of
+    /// a server are put in a new open channel.
+    pub put_user: Vec<(String, String, Vec<String>)>,
+    /// Other groups whose state events must be published again (the channels).
+    pub republish_more: Vec<String>,
 }
 
 /// The state of every group on this relay.
@@ -403,6 +432,17 @@ impl State {
                             .into(),
                     );
                 }
+                // A removed member comes back only with a code made after its removal.
+                if let Some(removed) = g.removed.get(&ev.pubkey) {
+                    if g.closed
+                        && !tag_values(ev, "code")
+                            .any(|c| g.invites.get(c).is_some_and(|i| i.since > *removed))
+                    {
+                        return Err("restricted: this invite code was made before you were \
+                                    removed: ask for a new one"
+                            .into());
+                    }
+                }
                 Ok(())
             }
             KIND_LEAVE => {
@@ -528,9 +568,34 @@ impl State {
                 ..Group::default()
             };
             set_flags(&mut g, ev);
+            g.reserved = ev
+                .tags
+                .iter()
+                .any(|t| t.first().map(String::as_str) == Some(RESERVED_TAG));
             g.admins.insert(ev.pubkey.clone(), vec!["admin".into()]);
             g.members.insert(ev.pubkey.clone());
             g.saw(&ev.pubkey, now.unwrap_or(ev.created_at));
+            // Every member of a server is a member of its open channels; its admins are
+            // admins there too.
+            if let Some(server) = g.parent.as_deref().and_then(|p| self.groups.get(p)) {
+                if !g.reserved {
+                    for pk in server.members.iter().chain(server.admins.keys()) {
+                        if pk == &ev.pubkey || pk == &self.relay_pk || g.members.contains(pk) {
+                            continue;
+                        }
+                        let roles = if server.is_admin(pk) {
+                            vec!["admin".to_owned()]
+                        } else {
+                            vec![]
+                        };
+                        g.members.insert(pk.clone());
+                        if !roles.is_empty() {
+                            g.admins.insert(pk.clone(), roles.clone());
+                        }
+                        out.put_user.push((gid.clone(), pk.clone(), roles));
+                    }
+                }
+            }
             if let Some(now) = now {
                 if ev.created_at.saturating_add(self.max_age) < now {
                     g.import_until = Some(now + self.import_window);
@@ -562,12 +627,17 @@ impl State {
         if g.is_admin(&ev.pubkey) {
             g.saw(&ev.pubkey, at);
         }
+        // New members of a server, with their roles in the server.
+        let mut joined: Vec<(String, Vec<String>)> = Vec::new();
         match ev.kind {
             KIND_PUT_USER => {
                 for t in ev.tags.iter().filter(|t| t.len() >= 2 && t[0] == "p") {
-                    g.members.insert(t[1].clone());
                     let roles: Vec<String> =
                         t[2..].iter().filter(|r| !r.is_empty()).cloned().collect();
+                    if g.parent.is_none() && t[1] != relay_pk && !g.is_member(&t[1]) {
+                        joined.push((t[1].clone(), roles.clone()));
+                    }
+                    g.members.insert(t[1].clone());
                     if roles.iter().any(|r| r == "admin") && !g.is_admin(&t[1]) {
                         // A new admin counts as present from now.
                         g.saw(&t[1], at);
@@ -577,6 +647,7 @@ impl State {
                     } else {
                         g.admins.insert(t[1].clone(), roles);
                     }
+                    g.withdraw_codes_of(&t[1]);
                 }
                 out.republish = Some(gid);
             }
@@ -584,6 +655,8 @@ impl State {
                 for p in tag_values(ev, "p") {
                     g.members.remove(p);
                     g.admins.remove(p);
+                    g.removed.insert(p.to_owned(), at);
+                    g.withdraw_codes_of(p);
                 }
                 out.republish = Some(gid);
             }
@@ -611,11 +684,15 @@ impl State {
                     .iter()
                     .any(|t| t.first().map(String::as_str) == Some("reusable"));
                 for c in tag_values(ev, "code") {
+                    // The same code signed again keeps the time the relay first took it.
+                    let since = g.invites.get(c).map_or(at, |i| i.since);
                     g.invites.insert(
                         c.to_owned(),
                         Invite {
                             event: ev.id.clone(),
                             reusable,
+                            by: ev.pubkey.clone(),
+                            since,
                         },
                     );
                 }
@@ -633,13 +710,17 @@ impl State {
                 }
                 g.members.insert(ev.pubkey.clone());
                 if ev.pubkey != relay_pk {
-                    out.put_user = Some((gid.clone(), ev.pubkey.clone()));
+                    out.put_user.push((gid.clone(), ev.pubkey.clone(), vec![]));
+                    if g.parent.is_none() {
+                        joined.push((ev.pubkey.clone(), vec![]));
+                    }
                 }
                 out.republish = Some(gid);
             }
             KIND_LEAVE => {
                 g.members.remove(&ev.pubkey);
                 g.admins.remove(&ev.pubkey);
+                g.withdraw_codes_of(&ev.pubkey);
                 out.republish = Some(gid);
             }
             KIND_ADMIN_PRESENCE | KIND_PRESENCE_CALL => {}
@@ -647,6 +728,39 @@ impl State {
                 g.recent.push_back(ev.id.clone());
                 if g.recent.len() > RECENT {
                     g.recent.pop_front();
+                }
+            }
+        }
+        // A new member of a server is a member of each of its open channels, whoever
+        // put it in (the relay after a `join`, or an admin): a new admin of the server is
+        // an admin there too, as in a new open channel.
+        for (pk, roles) in joined {
+            let roles: Vec<String> = if roles.iter().any(|r| r == "admin") {
+                vec!["admin".to_owned()]
+            } else {
+                vec![]
+            };
+            let channels: Vec<String> = self
+                .groups
+                .values()
+                .filter(|c| {
+                    c.parent.as_deref() == tag_value(ev, "h")
+                        && !c.reserved
+                        && c.deleted_at.is_none()
+                        && !c.is_member(&pk)
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            for cid in channels {
+                if let Some(c) = self.groups.get_mut(&cid) {
+                    c.members.insert(pk.clone());
+                    if !roles.is_empty() {
+                        c.admins.insert(pk.clone(), roles.clone());
+                    }
+                }
+                out.put_user.push((cid.clone(), pk.clone(), roles.clone()));
+                if !out.republish_more.contains(&cid) {
+                    out.republish_more.push(cid);
                 }
             }
         }
@@ -828,6 +942,9 @@ fn set_flags(g: &mut Group, ev: &Event) {
         }
     }
 }
+
+/// Tag of a channel's creation (B2) that says the channel keeps its own member list.
+const RESERVED_TAG: &str = "b2-reserved";
 
 /// Signs events with the relay key.
 pub struct Signer {
@@ -1393,15 +1510,13 @@ pub async fn after_write(
     if let Some(gid) = &out.deleted_group {
         erase(repo, signer, gid).await;
     }
-    if let Some((gid, pk)) = &out.put_user {
-        let put = signer.sign(
-            gid,
-            KIND_PUT_USER,
-            vec![vec!["h".into(), gid.clone()], vec!["p".into(), pk.clone()]],
-        );
+    for (gid, pk, roles) in &out.put_user {
+        let mut p = vec!["p".to_owned(), pk.clone()];
+        p.extend(roles.iter().cloned());
+        let put = signer.sign(gid, KIND_PUT_USER, vec![vec!["h".into(), gid.clone()], p]);
         publish(repo, bcast_tx, put).await;
     }
-    if let Some(gid) = &out.republish {
+    for gid in out.republish.iter().chain(out.republish_more.iter()) {
         let events = match state_read() {
             Some(s) => s.state_events(gid),
             None => vec![],
@@ -1675,6 +1790,214 @@ mod tests {
         assert_eq!(out.republish.as_deref(), Some("srv"));
     }
 
+    fn invite(id: &str, by: &str, at: u64, code: &str, reusable: bool) -> Event {
+        let mut tags: Vec<&[&str]> = vec![&["h", "srv"]];
+        let c = ["code", code];
+        tags.push(&c);
+        if reusable {
+            tags.push(&["reusable"]);
+        }
+        ev(id, by, KIND_CREATE_INVITE, at, &tags)
+    }
+
+    fn join(id: &str, who: &str, at: u64, code: &str) -> Event {
+        ev(id, who, KIND_JOIN, at, &[&["h", "srv"], &["code", code]])
+    }
+
+    #[test]
+    fn codes_of_a_demoted_admin_are_withdrawn_and_its_members_stay() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        // Alice makes Carol an admin; Carol makes a link; Bob enters with it.
+        admit(
+            &mut s,
+            &put("p1", ALICE, 1001, &["p", CAROL, "admin"]),
+            1001,
+        )
+        .unwrap();
+        admit(&mut s, &invite("i1", CAROL, 1002, "carol", true), 1002).unwrap();
+        admit(&mut s, &join("j1", BOB, 1003, "carol"), 1003).unwrap();
+        // Carol gives up her role: her link stops, Bob stays.
+        admit(&mut s, &put("p2", CAROL, 1004, &["p", CAROL]), 1004).unwrap();
+        assert!(s.group("srv").unwrap().is_member(BOB));
+        assert!(admit(&mut s, &join("j2", DAVE, 1005, "carol"), 1005).is_err());
+        // A link of an admin who stays still works.
+        admit(&mut s, &invite("i2", ALICE, 1006, "alice", true), 1006).unwrap();
+        admit(&mut s, &join("j3", DAVE, 1007, "alice"), 1007).unwrap();
+    }
+
+    #[test]
+    fn codes_of_a_removed_or_leaving_moderator_are_withdrawn() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(
+            &mut s,
+            &put("p1", ALICE, 1001, &["p", CAROL, "moderator"]),
+            1001,
+        )
+        .unwrap();
+        admit(&mut s, &invite("i1", CAROL, 1002, "carol", true), 1002).unwrap();
+        admit(
+            &mut s,
+            &ev(
+                "r1",
+                ALICE,
+                KIND_REMOVE_USER,
+                1003,
+                &[&["h", "srv"], &["p", CAROL]],
+            ),
+            1003,
+        )
+        .unwrap();
+        assert!(admit(&mut s, &join("j1", BOB, 1004, "carol"), 1004).is_err());
+        // A moderator who leaves: same.
+        admit(
+            &mut s,
+            &put("p2", ALICE, 1005, &["p", DAVE, "moderator"]),
+            1005,
+        )
+        .unwrap();
+        admit(&mut s, &invite("i2", DAVE, 1006, "dave", true), 1006).unwrap();
+        admit(
+            &mut s,
+            &ev("l1", DAVE, KIND_LEAVE, 1007, &[&["h", "srv"]]),
+            1007,
+        )
+        .unwrap();
+        assert!(admit(&mut s, &join("j2", BOB, 1008, "dave"), 1008).is_err());
+    }
+
+    #[test]
+    fn a_removed_member_comes_back_only_with_a_newer_code() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(&mut s, &invite("i1", ALICE, 1001, "old", true), 1001).unwrap();
+        admit(&mut s, &join("j1", BOB, 1002, "old"), 1002).unwrap();
+        admit(
+            &mut s,
+            &ev(
+                "r1",
+                ALICE,
+                KIND_REMOVE_USER,
+                1003,
+                &[&["h", "srv"], &["p", BOB]],
+            ),
+            1003,
+        )
+        .unwrap();
+        // The old link, even signed again later, keeps the time the relay first took it.
+        admit(&mut s, &invite("i1b", ALICE, 1004, "old", true), 1004).unwrap();
+        assert!(admit(&mut s, &join("j2", BOB, 1005, "old"), 1005).is_err());
+        // Another person still enters with the old link.
+        admit(&mut s, &join("j3", CAROL, 1006, "old"), 1006).unwrap();
+        // A link made after the removal lets Bob in again.
+        admit(&mut s, &invite("i2", ALICE, 1007, "new", true), 1007).unwrap();
+        admit(&mut s, &join("j4", BOB, 1008, "new"), 1008).unwrap();
+        assert!(s.group("srv").unwrap().is_member(BOB));
+    }
+
+    #[test]
+    fn a_member_who_left_comes_back_with_a_valid_code() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(&mut s, &invite("i1", ALICE, 1001, "k", true), 1001).unwrap();
+        admit(&mut s, &join("j1", BOB, 1002, "k"), 1002).unwrap();
+        admit(
+            &mut s,
+            &ev("l1", BOB, KIND_LEAVE, 1003, &[&["h", "srv"]]),
+            1003,
+        )
+        .unwrap();
+        admit(&mut s, &join("j2", BOB, 1004, "k"), 1004).unwrap();
+        assert!(s.group("srv").unwrap().is_member(BOB));
+    }
+
+    fn channel(s: &mut State, id: &str, at: u64, reserved: bool) -> Outcome {
+        let mut tags: Vec<&[&str]> = vec![&["private"], &["closed"], &["restricted"]];
+        let h = ["h", id];
+        tags.insert(0, &h);
+        tags.push(&["parent", "srv"]);
+        if reserved {
+            tags.push(&["b2-reserved"]);
+        }
+        admit(s, &ev(id, ALICE, KIND_CREATE_GROUP, at, &tags), at).unwrap()
+    }
+
+    #[test]
+    fn a_new_member_is_put_in_each_open_channel() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        channel(&mut s, "open", 1001, false);
+        channel(&mut s, "resv", 1002, true);
+        admit(&mut s, &invite("i1", ALICE, 1003, "k", true), 1003).unwrap();
+        let out = admit(&mut s, &join("j1", BOB, 1004, "k"), 1004).unwrap();
+        assert_eq!(
+            out.put_user,
+            vec![
+                ("srv".into(), BOB.into(), vec![]),
+                ("open".into(), BOB.into(), vec![])
+            ]
+        );
+        assert_eq!(out.republish_more, vec!["open".to_owned()]);
+        assert!(s.group("open").unwrap().is_member(BOB));
+        assert!(!s.group("resv").unwrap().is_member(BOB));
+    }
+
+    #[test]
+    fn a_member_that_an_admin_puts_in_is_put_in_each_open_channel() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        channel(&mut s, "open", 1001, false);
+        channel(&mut s, "resv", 1002, true);
+        let out = admit(&mut s, &put("p1", ALICE, 1003, &["p", BOB]), 1003).unwrap();
+        assert_eq!(out.put_user, vec![("open".into(), BOB.into(), vec![])]);
+        assert!(s.group("open").unwrap().is_member(BOB));
+        assert!(!s.group("resv").unwrap().is_member(BOB));
+        // A new admin of the server is an admin of the open channels.
+        let out = admit(
+            &mut s,
+            &put("p2", ALICE, 1004, &["p", CAROL, "admin"]),
+            1004,
+        )
+        .unwrap();
+        assert_eq!(
+            out.put_user,
+            vec![("open".into(), CAROL.into(), vec!["admin".to_owned()])]
+        );
+        assert!(s.group("open").unwrap().is_admin(CAROL));
+        // A role change of a member is not an entry: nothing more in the channels.
+        let out = admit(
+            &mut s,
+            &put("p3", ALICE, 1005, &["p", BOB, "moderator"]),
+            1005,
+        )
+        .unwrap();
+        assert!(out.put_user.is_empty());
+    }
+
+    #[test]
+    fn a_new_open_channel_holds_the_members_of_its_server() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        admit(&mut s, &put("p1", ALICE, 1001, &["p", BOB]), 1001).unwrap();
+        admit(
+            &mut s,
+            &put("p2", ALICE, 1002, &["p", CAROL, "admin"]),
+            1002,
+        )
+        .unwrap();
+        let out = channel(&mut s, "open", 1003, false);
+        let c = s.group("open").unwrap();
+        assert!(c.is_member(BOB) && c.is_admin(CAROL));
+        assert!(out.put_user.contains(&("open".into(), BOB.into(), vec![])));
+        assert!(out
+            .put_user
+            .contains(&("open".into(), CAROL.into(), vec!["admin".into()])));
+        let out = channel(&mut s, "resv", 1004, true);
+        assert!(out.put_user.is_empty());
+        assert!(!s.group("resv").unwrap().is_member(BOB));
+    }
+
     #[test]
     fn creator_is_admin_and_flags_are_set() {
         let mut s = State::new(RELAY, &cfg());
@@ -1764,7 +2087,7 @@ mod tests {
         );
         admit(&mut s, &inv, 1003).unwrap();
         let out = admit(&mut s, &join, 1004).unwrap();
-        assert_eq!(out.put_user, Some(("srv".into(), BOB.into())));
+        assert_eq!(out.put_user, vec![("srv".into(), BOB.into(), vec![])]);
         assert!(s.group("srv").unwrap().is_member(BOB));
         // The code is used up.
         let join2 = ev(
