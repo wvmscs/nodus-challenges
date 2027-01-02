@@ -311,7 +311,8 @@ fn admit(g: &Guard, size: u64) -> Result<u8, Box<Response>> {
 }
 
 /// BUD-06: « would you take this file? ». The authorisation is optional here; a blocked
-/// key is told so at once.
+/// key is told so at once. A yes carries `X-Keep-Days`: the days the server keeps a file
+/// (`BLOSSOM2_KEEP_DAYS`).
 fn preflight(g: &Guard, headers: &HeaderMap) -> Response {
     if let Ok(ev) = auth::event(headers) {
         if g.register.is_blocked(&ev.pubkey) {
@@ -320,7 +321,15 @@ fn preflight(g: &Guard, headers: &HeaderMap) -> Response {
     }
     let size = header_u64(headers, "x-content-length").unwrap_or(0);
     match admit(g, size) {
-        Ok(bits) => (StatusCode::OK, [("X-Reason", format!("pow: {bits} bits"))]).into_response(),
+        Ok(bits) => (
+            StatusCode::OK,
+            [
+                ("X-Reason", format!("pow: {bits} bits")),
+                // How long the server keeps a file, so that the sender can say it.
+                ("X-Keep-Days", (g.rules.keep.as_secs() / 86_400).to_string()),
+            ],
+        )
+            .into_response(),
         Err(r) => *r,
     }
 }

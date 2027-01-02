@@ -53,6 +53,9 @@ ce fichier ? » (BUD-06), liste et effacement par le déposant (BUD-12, BUD-02).
 ne va rien chercher lui-même (pas de `/mirror`). Il lit ses réglages sur la ligne de
 commande ou dans l'environnement, et le fichier `listen` du dossier des fichiers.
 
+Un oui à « prendrais-tu ce fichier ? » porte l'en-tête `X-Keep-Days` : les jours de
+garde d'un fichier (`BLOSSOM2_KEEP_DAYS`). Une appli peut les montrer à qui envoie un lien.
+
 ### Données gardées et mises à jour
 
 - Les fichiers, chiffrés par les nœuds B2, dans `<data>/`, nommés par leur SHA-256 : à
