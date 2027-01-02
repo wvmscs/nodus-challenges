@@ -219,8 +219,9 @@ pub struct Outcome {
     /// A group was deleted: hide all its events (9008).
     pub deleted_group: Option<String>,
     /// Put-users the relay issues: group, member, roles. A member who joined with an
-    /// invite code is put in the server's group and in each open channel of it; the
-    /// members of a server are put in a new open channel.
+    /// invite code is put in the server's group; every new member of a server (after a
+    /// `join`, or put in by an admin) is put in each open channel of it; the members of
+    /// a server are put in a new open channel.
     pub put_user: Vec<(String, String, Vec<String>)>,
     /// Other groups whose state events must be published again (the channels).
     pub republish_more: Vec<String>,
@@ -626,13 +627,17 @@ impl State {
         if g.is_admin(&ev.pubkey) {
             g.saw(&ev.pubkey, at);
         }
-        let mut joined: Option<String> = None;
+        // New members of a server, with their roles in the server.
+        let mut joined: Vec<(String, Vec<String>)> = Vec::new();
         match ev.kind {
             KIND_PUT_USER => {
                 for t in ev.tags.iter().filter(|t| t.len() >= 2 && t[0] == "p") {
-                    g.members.insert(t[1].clone());
                     let roles: Vec<String> =
                         t[2..].iter().filter(|r| !r.is_empty()).cloned().collect();
+                    if g.parent.is_none() && t[1] != relay_pk && !g.is_member(&t[1]) {
+                        joined.push((t[1].clone(), roles.clone()));
+                    }
+                    g.members.insert(t[1].clone());
                     if roles.iter().any(|r| r == "admin") && !g.is_admin(&t[1]) {
                         // A new admin counts as present from now.
                         g.saw(&t[1], at);
@@ -707,7 +712,7 @@ impl State {
                 if ev.pubkey != relay_pk {
                     out.put_user.push((gid.clone(), ev.pubkey.clone(), vec![]));
                     if g.parent.is_none() {
-                        joined = Some(ev.pubkey.clone());
+                        joined.push((ev.pubkey.clone(), vec![]));
                     }
                 }
                 out.republish = Some(gid);
@@ -726,13 +731,20 @@ impl State {
                 }
             }
         }
-        // A new member of a server is a member of each of its open channels.
-        if let (Some(pk), Some(gid)) = (joined, tag_value(ev, "h")) {
+        // A new member of a server is a member of each of its open channels, whoever
+        // put it in (the relay after a `join`, or an admin): a new admin of the server is
+        // an admin there too, as in a new open channel.
+        for (pk, roles) in joined {
+            let roles: Vec<String> = if roles.iter().any(|r| r == "admin") {
+                vec!["admin".to_owned()]
+            } else {
+                vec![]
+            };
             let channels: Vec<String> = self
                 .groups
                 .values()
                 .filter(|c| {
-                    c.parent.as_deref() == Some(gid)
+                    c.parent.as_deref() == tag_value(ev, "h")
                         && !c.reserved
                         && c.deleted_at.is_none()
                         && !c.is_member(&pk)
@@ -742,9 +754,14 @@ impl State {
             for cid in channels {
                 if let Some(c) = self.groups.get_mut(&cid) {
                     c.members.insert(pk.clone());
+                    if !roles.is_empty() {
+                        c.admins.insert(pk.clone(), roles.clone());
+                    }
                 }
-                out.put_user.push((cid.clone(), pk.clone(), vec![]));
-                out.republish_more.push(cid);
+                out.put_user.push((cid.clone(), pk.clone(), roles.clone()));
+                if !out.republish_more.contains(&cid) {
+                    out.republish_more.push(cid);
+                }
             }
         }
         out
@@ -1924,6 +1941,38 @@ mod tests {
         assert_eq!(out.republish_more, vec!["open".to_owned()]);
         assert!(s.group("open").unwrap().is_member(BOB));
         assert!(!s.group("resv").unwrap().is_member(BOB));
+    }
+
+    #[test]
+    fn a_member_that_an_admin_puts_in_is_put_in_each_open_channel() {
+        let mut s = State::new(RELAY, &cfg());
+        private_group(&mut s);
+        channel(&mut s, "open", 1001, false);
+        channel(&mut s, "resv", 1002, true);
+        let out = admit(&mut s, &put("p1", ALICE, 1003, &["p", BOB]), 1003).unwrap();
+        assert_eq!(out.put_user, vec![("open".into(), BOB.into(), vec![])]);
+        assert!(s.group("open").unwrap().is_member(BOB));
+        assert!(!s.group("resv").unwrap().is_member(BOB));
+        // A new admin of the server is an admin of the open channels.
+        let out = admit(
+            &mut s,
+            &put("p2", ALICE, 1004, &["p", CAROL, "admin"]),
+            1004,
+        )
+        .unwrap();
+        assert_eq!(
+            out.put_user,
+            vec![("open".into(), CAROL.into(), vec!["admin".to_owned()])]
+        );
+        assert!(s.group("open").unwrap().is_admin(CAROL));
+        // A role change of a member is not an entry: nothing more in the channels.
+        let out = admit(
+            &mut s,
+            &put("p3", ALICE, 1005, &["p", BOB, "moderator"]),
+            1005,
+        )
+        .unwrap();
+        assert!(out.put_user.is_empty());
     }
 
     #[test]
